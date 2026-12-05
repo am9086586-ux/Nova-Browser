@@ -47,11 +47,8 @@ class AdminActivity : Activity() {
     private fun showLoginScreen() {
         val layout = createLayout()
 
-        val title = makeText("NOVA ADMIN", 28f)
-        val description = makeText(
-            "تسجيل دخول المسؤول",
-            17f
-        )
+        layout.addView(makeText("NOVA ADMIN", 28f))
+        layout.addView(makeText("تسجيل دخول المسؤول", 17f))
 
         val loginButton = Button(this).apply {
             text = "تسجيل الدخول باستخدام Google"
@@ -60,10 +57,7 @@ class AdminActivity : Activity() {
             }
         }
 
-        layout.addView(title)
-        layout.addView(description)
         layout.addView(loginButton)
-
         setContentView(layout)
     }
 
@@ -80,13 +74,15 @@ class AdminActivity : Activity() {
 
             val client = GoogleSignIn.getClient(this, options)
 
-            startActivityForResult(
-                client.signInIntent,
-                REQUEST_GOOGLE_SIGN_IN
-            )
+            client.signOut().addOnCompleteListener {
+                startActivityForResult(
+                    client.signInIntent,
+                    REQUEST_GOOGLE_SIGN_IN
+                )
+            }
 
         } catch (e: Exception) {
-            showMessage("تعذر بدء تسجيل الدخول: ${e.message}")
+            showMessage("خطأ في بدء Google: ${e.message}")
         }
     }
 
@@ -100,20 +96,20 @@ class AdminActivity : Activity() {
 
         if (requestCode != REQUEST_GOOGLE_SIGN_IN) return
 
-        if (resultCode != RESULT_OK || data == null) {
-            showMessage("تم إلغاء تسجيل الدخول")
+        if (data == null) {
+            showMessage("لم تصل نتيجة Google. الرمز: $resultCode")
             return
         }
 
         try {
-            val task = GoogleSignIn
-                .getSignedInAccountFromIntent(data)
+            val task = GoogleSignIn.getSignedInAccountFromIntent(data)
 
             val account = task.getResult(ApiException::class.java)
+
             val idToken = account.idToken
 
             if (idToken.isNullOrBlank()) {
-                showMessage("تعذر الحصول على رمز Google")
+                showMessage("رمز Google فارغ. راجع Web Client ID")
                 return
             }
 
@@ -124,7 +120,10 @@ class AdminActivity : Activity() {
                 .addOnCompleteListener { result ->
 
                     if (!result.isSuccessful) {
-                        showMessage("فشل تسجيل الدخول")
+                        val error = result.exception?.message
+                            ?: "خطأ غير معروف"
+
+                        showMessage("خطأ Firebase: $error")
                         return@addOnCompleteListener
                     }
 
@@ -143,20 +142,22 @@ class AdminActivity : Activity() {
                 }
 
         } catch (e: ApiException) {
-            showMessage("فشل تسجيل Google: ${e.statusCode}")
+            showMessage(
+                "خطأ Google رقم ${e.statusCode}: ${e.status.message}"
+            )
+        } catch (e: Exception) {
+            showMessage("خطأ: ${e.message}")
         }
     }
 
     private fun showAdminScreen() {
         val layout = createLayout()
 
-        val title = makeText("NOVA ADMIN", 27f)
-        val message = makeText(
-            "تم تسجيل دخول الأدمن بنجاح",
-            18f
+        layout.addView(makeText("NOVA ADMIN", 27f))
+        layout.addView(
+            makeText("تم تسجيل دخول الأدمن بنجاح", 18f)
         )
-
-        val email = makeText(ADMIN_EMAIL, 14f)
+        layout.addView(makeText(ADMIN_EMAIL, 14f))
 
         val logoutButton = Button(this).apply {
             text = "تسجيل الخروج"
@@ -175,11 +176,7 @@ class AdminActivity : Activity() {
             }
         }
 
-        layout.addView(title)
-        layout.addView(message)
-        layout.addView(email)
         layout.addView(logoutButton)
-
         setContentView(layout)
     }
 
@@ -188,7 +185,7 @@ class AdminActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(35, 35, 35, 35)
-            setBackgroundColor(Color.rgb(7, 5, 14))
+            setBackgroundColor(0xFF07050E.toInt())
         }
     }
 
