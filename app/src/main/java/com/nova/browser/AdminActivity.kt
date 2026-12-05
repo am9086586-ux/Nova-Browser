@@ -3,11 +3,17 @@ package com.nova.browser
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.os.Bundle
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
@@ -23,15 +29,26 @@ class AdminActivity : Activity() {
 
     private lateinit var auth: FirebaseAuth
     private val db = FirebaseFirestore.getInstance()
+
     private lateinit var codesContainer: LinearLayout
+    private lateinit var statsContainer: LinearLayout
+
     private var codesListener: ListenerRegistration? = null
+
+    private val random = SecureRandom()
+
+    private val backgroundColor = Color.rgb(9, 7, 18)
+    private val cardColor = Color.rgb(24, 19, 39)
+    private val purple = Color.rgb(116, 76, 220)
+    private val lightPurple = Color.rgb(174, 145, 255)
+    private val mutedColor = Color.rgb(180, 174, 199)
+    private val greenColor = Color.rgb(65, 190, 125)
+    private val redColor = Color.rgb(230, 85, 105)
 
     companion object {
         private const val REQUEST_GOOGLE_SIGN_IN = 1001
         private const val ADMIN_EMAIL = "am9086586@gmail.com"
     }
-
-    private val random = SecureRandom()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,21 +68,169 @@ class AdminActivity : Activity() {
         }
     }
 
-    private fun showLoginScreen() {
-        val layout = createLayout()
+    private fun dp(value: Int): Int {
+        return (value * resources.displayMetrics.density).toInt()
+    }
 
-        layout.addView(makeText("NOVA ADMIN", 28f))
-        layout.addView(makeText("تسجيل دخول المسؤول", 17f))
+    private fun rounded(
+        color: Int,
+        radius: Int,
+        strokeColor: Int = Color.TRANSPARENT,
+        strokeWidth: Int = 0
+    ): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
 
-        val loginButton = Button(this).apply {
-            text = "تسجيل الدخول باستخدام Google"
-            setOnClickListener {
-                startGoogleLogin()
+            if (strokeWidth > 0) {
+                setStroke(dp(strokeWidth), strokeColor)
             }
         }
+    }
 
-        layout.addView(loginButton)
-        setContentView(layout)
+    private fun makeText(
+        value: String,
+        size: Float,
+        color: Int = Color.WHITE,
+        bold: Boolean = false,
+        alignment: Int = Gravity.CENTER
+    ): TextView {
+        return TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            gravity = alignment
+            setPadding(dp(5), dp(7), dp(5), dp(7))
+
+            if (bold) {
+                setTypeface(null, Typeface.BOLD)
+            }
+        }
+    }
+
+    private fun makeButton(
+        label: String,
+        color: Int = purple,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            isClickable = true
+            isFocusable = true
+            background = rounded(color, 14)
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun createRoot(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(22), dp(20), dp(18))
+            setBackgroundColor(backgroundColor)
+        }
+    }
+
+    // شاشة تسجيل دخول الأدمن
+    private fun showLoginScreen() {
+        codesListener?.remove()
+
+        val root = createRoot().apply {
+            gravity = Gravity.CENTER
+        }
+
+        val logo = TextView(this).apply {
+            text = "N"
+            textSize = 42f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            background = rounded(purple, 25)
+        }
+
+        root.addView(
+            logo,
+            LinearLayout.LayoutParams(dp(90), dp(90)).apply {
+                bottomMargin = dp(20)
+            }
+        )
+
+        root.addView(
+            makeText("NOVA ADMIN", 29f, Color.WHITE, true)
+        )
+
+        root.addView(
+            makeText(
+                "لوحة التحكم والإدارة",
+                15f,
+                mutedColor
+            )
+        )
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(20), dp(18), dp(20))
+            background = rounded(cardColor, 20)
+        }
+
+        card.addView(
+            makeText(
+                "تسجيل دخول المسؤول",
+                19f,
+                Color.WHITE,
+                true
+            )
+        )
+
+        card.addView(
+            makeText(
+                "هذه المنطقة مخصصة لمسؤول NOVA فقط",
+                13f,
+                mutedColor
+            )
+        )
+
+        val loginButton = makeButton(
+            "الدخول باستخدام Google",
+            purple
+        ) {
+            startGoogleLogin()
+        }
+
+        card.addView(
+            loginButton,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52)
+            ).apply {
+                topMargin = dp(18)
+            }
+        )
+
+        root.addView(
+            card,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(28)
+            }
+        )
+
+        root.addView(
+            makeText(
+                "NOVA BROWSER • ADMIN PANEL",
+                11f,
+                mutedColor
+            )
+        )
+
+        setContentView(root)
     }
 
     private fun startGoogleLogin() {
@@ -103,8 +268,8 @@ class AdminActivity : Activity() {
 
         if (requestCode != REQUEST_GOOGLE_SIGN_IN) return
 
-        if (data == null) {
-            showMessage("لم تصل نتيجة Google")
+        if (resultCode != RESULT_OK || data == null) {
+            showMessage("لم يكتمل تسجيل الدخول")
             return
         }
 
@@ -154,30 +319,110 @@ class AdminActivity : Activity() {
         }
     }
 
+    // لوحة التحكم
     private fun showAdminScreen() {
         codesListener?.remove()
 
-        val root = LinearLayout(this).apply {
+        val root = createRoot()
+
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.TOP
-            setPadding(25, 25, 25, 25)
-            setBackgroundColor(0xFF07050E.toInt())
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            background = rounded(cardColor, 20)
         }
 
-        root.addView(makeText("NOVA ADMIN", 28f))
-        root.addView(makeText(ADMIN_EMAIL, 14f))
-        root.addView(makeText("إدارة رموز الدخول", 21f))
+        header.addView(
+            makeText(
+                "NOVA ADMIN",
+                26f,
+                lightPurple,
+                true,
+                Gravity.START
+            )
+        )
 
-        val addButton = Button(this).apply {
-            text = "إنشاء رمز دخول جديد"
-            setOnClickListener {
-                createAccessCode()
+        header.addView(
+            makeText(
+                "لوحة التحكم الرئيسية",
+                15f,
+                Color.WHITE,
+                true,
+                Gravity.START
+            )
+        )
+
+        header.addView(
+            makeText(
+                ADMIN_EMAIL,
+                12f,
+                mutedColor,
+                false,
+                Gravity.START
+            )
+        )
+
+        root.addView(
+            header,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        root.addView(
+            makeText(
+                "إحصائيات الرموز",
+                18f,
+                Color.WHITE,
+                true,
+                Gravity.START
+            )
+        )
+
+        statsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        root.addView(
+            statsContainer,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(105)
+            )
+        )
+
+        val addButton = makeButton(
+            "+ إنشاء رمز دخول جديد",
+            purple
+        ) {
+            createAccessCode()
+        }
+
+        root.addView(
+            addButton,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(53)
+            ).apply {
+                topMargin = dp(12)
+                bottomMargin = dp(12)
             }
+        )
+
+        root.addView(
+            makeText(
+                "قائمة رموز الدخول",
+                18f,
+                Color.WHITE,
+                true,
+                Gravity.START
+            )
+        )
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
         }
-
-        root.addView(addButton)
-
-        val scroll = ScrollView(this)
 
         codesContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -188,35 +433,90 @@ class AdminActivity : Activity() {
         root.addView(
             scroll,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
                 1f
             )
         )
 
-        val logoutButton = Button(this).apply {
-            text = "تسجيل الخروج"
+        val logoutButton = makeButton(
+            "تسجيل الخروج",
+            Color.rgb(75, 35, 55)
+        ) {
+            codesListener?.remove()
+            codesListener = null
 
-            setOnClickListener {
-                codesListener?.remove()
-                auth.signOut()
+            auth.signOut()
 
-                GoogleSignIn.getClient(
-                    this@AdminActivity,
-                    GoogleSignInOptions.Builder(
-                        GoogleSignInOptions.DEFAULT_SIGN_IN
-                    ).build()
-                ).signOut()
+            val options = GoogleSignInOptions.Builder(
+                GoogleSignInOptions.DEFAULT_SIGN_IN
+            )
+                .requestEmail()
+                .requestIdToken(
+                    getString(R.string.default_web_client_id)
+                )
+                .build()
 
-                showLoginScreen()
-            }
+            GoogleSignIn.getClient(this, options)
+                .signOut()
+                .addOnCompleteListener {
+                    showLoginScreen()
+                }
         }
 
-        root.addView(logoutButton)
+        root.addView(
+            logoutButton,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(48)
+            ).apply {
+                topMargin = dp(12)
+            }
+        )
 
         setContentView(root)
 
         loadAccessCodes()
+    }
+
+    private fun addStatCard(
+        title: String,
+        number: String,
+        color: Int
+    ) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = rounded(cardColor, 15)
+            setPadding(dp(5), dp(8), dp(5), dp(8))
+        }
+
+        card.addView(
+            makeText(number, 23f, color, true)
+        )
+
+        card.addView(
+            makeText(title, 12f, mutedColor)
+        )
+
+        statsContainer.addView(
+            card,
+            LinearLayout.LayoutParams(0, dp(88), 1f).apply {
+                setMargins(dp(3), dp(5), dp(3), dp(5))
+            }
+        )
+    }
+
+    private fun updateStats(
+        total: Int,
+        active: Int,
+        inactive: Int
+    ) {
+        statsContainer.removeAllViews()
+
+        addStatCard("الإجمالي", total.toString(), lightPurple)
+        addStatCard("نشط", active.toString(), greenColor)
+        addStatCard("معطّل", inactive.toString(), redColor)
     }
 
     private fun generateAccessCode(): String {
@@ -229,58 +529,74 @@ class AdminActivity : Activity() {
         return "NOVA-$value"
     }
 
-    // إنشاء رمز مع اسم الشخص
+    // إنشاء رمز جديد
     private fun createAccessCode() {
-
         val nameInput = EditText(this).apply {
-            hint = "اكتب اسم الشخص"
+            hint = "اسم صاحب الرمز"
             setSingleLine(true)
             textSize = 16f
+            setTextColor(Color.WHITE)
+            setHintTextColor(mutedColor)
+            background = rounded(cardColor, 12)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
         }
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("إنشاء رمز دخول")
-            .setMessage("اكتب اسم صاحب الرمز")
+            .setMessage("اكتب اسم الشخص الذي سيستخدم الرمز")
             .setView(nameInput)
-            .setPositiveButton("إنشاء") { _, _ ->
-
-                val personName =
-                    nameInput.text.toString().trim()
-
-                if (personName.isBlank()) {
-                    showMessage("اكتب اسم الشخص أولاً")
-                    return@setPositiveButton
-                }
-
-                val code = generateAccessCode()
-
-                val data = hashMapOf(
-                    "code" to code,
-                    "personName" to personName,
-                    "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-
-                db.collection("access_codes")
-                    .document(code)
-                    .set(data)
-                    .addOnSuccessListener {
-                        showMessage(
-                            "تم إنشاء رمز $personName"
-                        )
-                    }
-                    .addOnFailureListener {
-                        showMessage(
-                            "فشل إنشاء الرمز: ${it.message}"
-                        )
-                    }
-            }
+            .setPositiveButton("إنشاء", null)
             .setNegativeButton("إلغاء", null)
-            .show()
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener {
+
+                    val personName =
+                        nameInput.text.toString().trim()
+
+                    if (personName.isBlank()) {
+                        showMessage("اكتب اسم الشخص أولاً")
+                        return@setOnClickListener
+                    }
+
+                    val code = generateAccessCode()
+
+                    val data = hashMapOf(
+                        "code" to code,
+                        "personName" to personName,
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                        .isEnabled = false
+
+                    db.collection("access_codes")
+                        .document(code)
+                        .set(data)
+                        .addOnSuccessListener {
+                            dialog.dismiss()
+                            showMessage("تم إنشاء رمز $personName")
+                        }
+                        .addOnFailureListener { error ->
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                                .isEnabled = true
+
+                            showMessage(
+                                "فشل إنشاء الرمز: ${error.message}"
+                            )
+                        }
+                }
+        }
+
+        dialog.show()
     }
 
-    // تحميل الرموز من Firestore
+    // تحميل الرموز
     private fun loadAccessCodes() {
+        codesListener?.remove()
 
         codesListener = db.collection("access_codes")
             .addSnapshotListener { snapshot, error ->
@@ -292,20 +608,38 @@ class AdminActivity : Activity() {
                     return@addSnapshotListener
                 }
 
+                if (snapshot == null) return@addSnapshotListener
+
                 codesContainer.removeAllViews()
 
-                if (snapshot == null || snapshot.isEmpty) {
+                val total = snapshot.size()
+                val activeCount = snapshot.documents.count {
+                    it.getBoolean("active") == true
+                }
+                val inactiveCount = total - activeCount
+
+                updateStats(
+                    total,
+                    activeCount,
+                    inactiveCount
+                )
+
+                if (snapshot.isEmpty) {
                     codesContainer.addView(
                         makeText(
                             "لا توجد رموز دخول حالياً",
-                            16f
+                            15f,
+                            mutedColor
                         )
                     )
                     return@addSnapshotListener
                 }
 
-                for (document in snapshot.documents) {
+                val documents = snapshot.documents.sortedByDescending {
+                    it.getTimestamp("createdAt")?.seconds ?: 0L
+                }
 
+                for (document in documents) {
                     val code = document.getString("code")
                         ?: document.id
 
@@ -326,118 +660,140 @@ class AdminActivity : Activity() {
             }
     }
 
-    // عرض بطاقة الرمز
+    // بطاقة كل رمز
     private fun addCodeRow(
         documentId: String,
         code: String,
         active: Boolean,
         personName: String
     ) {
-
-        val row = LinearLayout(this).apply {
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(10, 15, 10, 15)
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            background = rounded(
+                cardColor,
+                17,
+                if (active) purple else Color.DKGRAY,
+                1
+            )
         }
 
-        row.addView(
-            makeText(personName, 19f)
-        )
-
-        row.addView(
-            makeText(code, 17f)
-        )
-
-        val status = makeText(
-            if (active) "الحالة: مفعّل"
-            else "الحالة: معطّل",
-            14f
-        )
-
-        row.addView(status)
-
-        val toggleButton = Button(this).apply {
-            text = if (active) {
-                "تعطيل الرمز"
-            } else {
-                "تفعيل الرمز"
-            }
-
-            setOnClickListener {
-
-                db.collection("access_codes")
-                    .document(documentId)
-                    .update("active", !active)
-                    .addOnFailureListener {
-                        showMessage("تعذر تغيير الحالة")
-                    }
-            }
-        }
-
-        val deleteButton = Button(this).apply {
-            text = "حذف الرمز"
-
-            setOnClickListener {
-
-                AlertDialog.Builder(this@AdminActivity)
-                    .setTitle("حذف الرمز")
-                    .setMessage(
-                        "هل تريد حذف رمز $personName؟"
-                    )
-                    .setPositiveButton("حذف") { _, _ ->
-
-                        db.collection("access_codes")
-                            .document(documentId)
-                            .delete()
-                            .addOnSuccessListener {
-                                showMessage("تم حذف الرمز")
-                            }
-                            .addOnFailureListener {
-                                showMessage("تعذر حذف الرمز")
-                            }
-                    }
-                    .setNegativeButton("إلغاء", null)
-                    .show()
-            }
-        }
-
-        row.addView(toggleButton)
-        row.addView(deleteButton)
-
-        val divider = View(this).apply {
-            setBackgroundColor(0xFF673AB7.toInt())
-        }
-
-        codesContainer.addView(row)
-
-        codesContainer.addView(
-            divider,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                2
+        card.addView(
+            makeText(
+                personName,
+                18f,
+                Color.WHITE,
+                true,
+                Gravity.START
             )
         )
-    }
 
-    private fun createLayout(): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(35, 35, 35, 35)
-            setBackgroundColor(0xFF07050E.toInt())
-        }
-    }
+        val codeText = makeText(
+            code,
+            15f,
+            lightPurple,
+            true,
+            Gravity.START
+        )
 
-    private fun makeText(
-        value: String,
-        size: Float
-    ): TextView {
-        return TextView(this).apply {
-            text = value
-            textSize = size
+        card.addView(codeText)
+
+        val status = makeText(
+            if (active) "● مفعّل" else "● معطّل",
+            13f,
+            if (active) greenColor else redColor,
+            true,
+            Gravity.START
+        )
+
+        card.addView(status)
+
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(10, 15, 10, 15)
         }
+
+        val copyButton = makeButton(
+            "نسخ",
+            Color.rgb(75, 55, 130)
+        ) {
+            val clipboard =
+                getSystemService(Context.CLIPBOARD_SERVICE)
+                    as ClipboardManager
+
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText("NOVA Code", code)
+            )
+
+            showMessage("تم نسخ الرمز")
+        }
+
+        val toggleButton = makeButton(
+            if (active) "تعطيل" else "تفعيل",
+            if (active) Color.rgb(135, 75, 55)
+            else Color.rgb(35, 120, 85)
+        ) {
+            db.collection("access_codes")
+                .document(documentId)
+                .update("active", !active)
+                .addOnSuccessListener {
+                    showMessage(
+                        if (active) "تم تعطيل الرمز"
+                        else "تم تفعيل الرمز"
+                    )
+                }
+                .addOnFailureListener {
+                    showMessage("تعذر تغيير حالة الرمز")
+                }
+        }
+
+        val deleteButton = makeButton(
+            "حذف",
+            Color.rgb(135, 40, 60)
+        ) {
+            AlertDialog.Builder(this@AdminActivity)
+                .setTitle("حذف الرمز")
+                .setMessage(
+                    "هل تريد حذف رمز $personName نهائياً؟"
+                )
+                .setPositiveButton("حذف") { _, _ ->
+                    db.collection("access_codes")
+                        .document(documentId)
+                        .delete()
+                        .addOnSuccessListener {
+                            showMessage("تم حذف الرمز")
+                        }
+                        .addOnFailureListener {
+                            showMessage("تعذر حذف الرمز")
+                        }
+                }
+                .setNegativeButton("إلغاء", null)
+                .show()
+        }
+
+        val buttonParams = LinearLayout.LayoutParams(
+            0,
+            dp(43),
+            1f
+        ).apply {
+            setMargins(dp(3), dp(10), dp(3), 0)
+        }
+
+        buttons.addView(copyButton, buttonParams)
+        buttons.addView(toggleButton, buttonParams)
+        buttons.addView(deleteButton, buttonParams)
+
+        card.addView(buttons)
+
+        codesContainer.addView(
+            card,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(12)
+            }
+        )
     }
 
     private fun showMessage(message: String) {
@@ -450,6 +806,7 @@ class AdminActivity : Activity() {
 
     override fun onDestroy() {
         codesListener?.remove()
+        codesListener = null
         super.onDestroy()
     }
 }
