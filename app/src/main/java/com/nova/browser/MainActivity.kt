@@ -20,6 +20,8 @@ import android.webkit.WebViewClient
 import android.widget.*
 import android.text.InputType
 import kotlin.math.abs
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : Activity() {
 
@@ -45,10 +47,18 @@ class MainActivity : Activity() {
     private val backgroundColor = Color.rgb(7, 5, 14)
     private val panelColor = Color.rgb(20, 15, 32)
 
+    // Firebase
+    private val firebaseAuth by lazy {
+        FirebaseAuth.getInstance()
+    }
+
+    private val firestore by lazy {
+        FirebaseFirestore.getInstance()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        buildInterface()
-        addTab()
+        showEntryScreen()
     }
 
     private fun dp(value: Int): Int {
@@ -115,6 +125,355 @@ class MainActivity : Activity() {
             }
         }
     }
+
+    // =====================================================
+    // NOVA ENTRY SCREEN
+    // =====================================================
+
+    private fun showEntryScreen() {
+
+        val screen = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(20), dp(24), dp(25))
+            setBackgroundColor(backgroundColor)
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+
+        // Hidden admin N at the top-right
+
+        val topRow = FrameLayout(this)
+
+        val hiddenAdminButton = TextView(this).apply {
+            text = "N"
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(purple)
+            gravity = Gravity.CENTER
+            background = rounded(panelColor, purple, 18, 1)
+            isClickable = true
+            isFocusable = true
+
+            setOnClickListener {
+                startActivity(
+                    Intent(
+                        this@MainActivity,
+                        AdminActivity::class.java
+                    )
+                )
+            }
+        }
+
+        val adminParams = FrameLayout.LayoutParams(
+            dp(42),
+            dp(42)
+        )
+
+        adminParams.gravity = Gravity.TOP or Gravity.END
+
+        topRow.addView(hiddenAdminButton, adminParams)
+
+        screen.addView(
+            topRow,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(55)
+            )
+        )
+
+        // NOVA logo
+
+        val logo = TextView(this).apply {
+            text = "N"
+            textSize = 66f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = rounded(
+                Color.rgb(48, 22, 73),
+                purple,
+                100,
+                2
+            )
+        }
+
+        screen.addView(
+            logo,
+            LinearLayout.LayoutParams(dp(125), dp(125)).apply {
+                gravity = Gravity.CENTER
+                topMargin = dp(35)
+                bottomMargin = dp(20)
+            }
+        )
+
+        val title = makeText(
+            "NOVA BROWSER",
+            27f,
+            Color.WHITE,
+            true
+        )
+
+        screen.addView(
+            title,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(45)
+            )
+        )
+
+        val subtitle = makeText(
+            "متصفح سريع وآمن",
+            15f,
+            purple
+        )
+
+        screen.addView(
+            subtitle,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(35)
+            )
+        )
+
+        val description = makeText(
+            "مرحباً بك في تجربة NOVA",
+            14f,
+            Color.LTGRAY
+        )
+
+        screen.addView(
+            description,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(45)
+            )
+        )
+
+        // Guest button
+
+        val guestButton = makeButton("دخول كضيف") {
+            showGuestCodeDialog()
+        }
+
+        guestButton.background = rounded(
+            Color.rgb(105, 39, 160),
+            purple,
+            18,
+            2
+        )
+
+        screen.addView(
+            guestButton,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(58)
+            ).apply {
+                topMargin = dp(25)
+            }
+        )
+
+        val hint = makeText(
+            "يتطلب دخول الضيف رمز NOVA صالحاً",
+            12f,
+            Color.LTGRAY
+        )
+
+        screen.addView(
+            hint,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(40)
+            )
+        )
+
+        val version = makeText(
+            "NOVA BROWSER • 1.0",
+            11f,
+            Color.rgb(130, 110, 150)
+        )
+
+        screen.addView(
+            version,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(35)
+            )
+        )
+
+        setContentView(screen)
+    }
+
+    // =====================================================
+    // GUEST CODE DIALOG
+    // =====================================================
+
+    private fun showGuestCodeDialog() {
+
+        val codeInput = EditText(this).apply {
+            hint = "NOVA-XXXXXXXXXX"
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            setSingleLine(true)
+            inputType =
+                InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+
+            setPadding(
+                dp(14),
+                dp(12),
+                dp(14),
+                dp(12)
+            )
+
+            background = rounded(
+                panelColor,
+                purple,
+                14,
+                1
+            )
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), dp(5))
+
+            addView(
+                codeInput,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(55)
+                )
+            )
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("دخول كضيف")
+            .setMessage("أدخل رمز الدخول الذي استلمته")
+            .setView(container)
+            .setPositiveButton("متابعة", null)
+            .setNegativeButton("إلغاء", null)
+            .create()
+
+        dialog.setOnShowListener {
+
+            val continueButton = dialog.getButton(
+                AlertDialog.BUTTON_POSITIVE
+            )
+
+            continueButton.setOnClickListener {
+
+                val code = codeInput.text
+                    .toString()
+                    .trim()
+                    .uppercase()
+
+                if (code.isBlank()) {
+                    codeInput.error = "أدخل رمز الدخول"
+                    return@setOnClickListener
+                }
+
+                continueButton.isEnabled = false
+                continueButton.text = "جاري التحقق..."
+
+                verifyGuestCode(code) { success, message ->
+
+                    if (success) {
+                        dialog.dismiss()
+                        openBrowser()
+                    } else {
+                        continueButton.isEnabled = true
+                        continueButton.text = "متابعة"
+
+                        Toast.makeText(
+                            this,
+                            message,
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+
+        dialog.show()
+    }
+
+    // =====================================================
+    // FIREBASE CODE VERIFICATION
+    // =====================================================
+
+    private fun verifyGuestCode(
+        code: String,
+        result: (Boolean, String) -> Unit
+    ) {
+
+        fun checkCode() {
+
+            firestore.collection("access_codes")
+                .document(code)
+                .get()
+                .addOnSuccessListener { document ->
+
+                    val isActive =
+                        document.getBoolean("active") == true
+
+                    if (document.exists() && isActive) {
+
+                        val personName =
+                            document.getString("personName")
+                                ?: "ضيف NOVA"
+
+                        Toast.makeText(
+                            this,
+                            "مرحباً $personName",
+                            Toast.LENGTH_LONG
+                        ).show()
+
+                        result(true, "تم التحقق")
+
+                    } else {
+                        result(
+                            false,
+                            "الرمز غير صحيح أو تم تعطيله"
+                        )
+                    }
+                }
+                .addOnFailureListener {
+                    result(
+                        false,
+                        "تعذر التحقق من الرمز. تحقق من الإنترنت وقواعد Firestore."
+                    )
+                }
+        }
+
+        // Reuse existing Firebase session if available
+
+        if (firebaseAuth.currentUser != null) {
+            checkCode()
+        } else {
+            firebaseAuth.signInAnonymously()
+                .addOnSuccessListener {
+                    checkCode()
+                }
+                .addOnFailureListener {
+                    result(
+                        false,
+                        "تعذر تسجيل الدخول. تحقق من اتصال الإنترنت وإعدادات Firebase."
+                    )
+                }
+        }
+    }
+
+    // Open the original browser after successful verification
+
+    private fun openBrowser() {
+        buildInterface()
+        addTab()
+    }
+
+    // =====================================================
+    // ORIGINAL BROWSER INTERFACE
+    // =====================================================
 
     private fun buildInterface() {
         root = LinearLayout(this).apply {
@@ -801,7 +1160,9 @@ class MainActivity : Activity() {
         if (history.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("السجل")
-                .setMessage("لا توجد زيارات حديثة في هذه الجلسة.")
+                .setMessage(
+                    "لا توجد زيارات حديثة في هذه الجلسة."
+                )
                 .setPositiveButton("حسناً", null)
                 .show()
             return
@@ -871,7 +1232,9 @@ class MainActivity : Activity() {
         popup.menu.add("زيارة رابط الاختبار المؤقت")
 
         popup.setOnMenuItemClickListener { item ->
+
             when (item.title.toString()) {
+
                 "مكتبة الأخيرة" -> showHistory()
 
                 "الصفحة الرئيسية" -> loadHomePage()
