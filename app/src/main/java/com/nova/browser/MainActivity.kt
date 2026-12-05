@@ -3,6 +3,7 @@ package com.nova.browser
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -130,7 +131,21 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(10), dp(14), dp(8))
         }
 
+        // NOVA logo - opens AdminActivity
+
         val logo = makeText("Ⓝ", 31f, purple, true)
+
+        logo.isClickable = true
+        logo.isFocusable = true
+
+        logo.setOnClickListener {
+            startActivity(
+                Intent(
+                    this@MainActivity,
+                    AdminActivity::class.java
+                )
+            )
+        }
 
         header.addView(
             logo,
