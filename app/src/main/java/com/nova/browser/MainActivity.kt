@@ -1,8 +1,9 @@
+
 package com.nova.browser
 
 import android.app.Activity
+import android.net.Uri
 import android.os.Bundle
-import android.view.View
 import android.view.ViewGroup
 import android.view.Gravity
 import android.graphics.Color
@@ -48,7 +49,7 @@ class MainActivity : Activity() {
 
         address = EditText(this).apply {
             hint = "اكتب عنوان الموقع أو ابحث"
-            singleLine = true
+            setSingleLine(true)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
             setBackgroundColor(Color.rgb(35, 45, 65))
@@ -165,7 +166,16 @@ class MainActivity : Activity() {
         webView.settings.allowFileAccess = false
         webView.settings.allowContentAccess = false
 
-        webView.webViewClient = WebViewClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(
+                view: WebView?,
+                url: String?
+            ) {
+                if (view == currentTab?.webView) {
+                    address.setText(url ?: "")
+                }
+            }
+        }
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(
@@ -203,6 +213,7 @@ class MainActivity : Activity() {
         browserArea.removeAllViews()
 
         (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
+
         browserArea.addView(
             tab.webView,
             FrameLayout.LayoutParams(
@@ -225,13 +236,18 @@ class MainActivity : Activity() {
         }
 
         val index = tabs.indexOf(tab)
+        val wasCurrent = currentTab == tab
+
         browserArea.removeView(tab.webView)
-        tabBar.removeView(tab.webView.tag as? View)
+        tabBar.removeView(tab.webView.tag as? android.view.View)
+
+        tab.webView.stopLoading()
         tab.webView.destroy()
         tabs.remove(tab)
 
-        if (currentTab == tab) {
-            selectTab(tabs[(index - 1).coerceAtLeast(0)])
+        if (wasCurrent) {
+            val newIndex = (index - 1).coerceAtLeast(0)
+            selectTab(tabs[newIndex])
         }
     }
 
@@ -246,7 +262,7 @@ class MainActivity : Activity() {
             url = if (url.contains(".") && !url.contains(" ")) {
                 "https://$url"
             } else {
-                "https://www.google.com/search?q=$url"
+                "https://www.google.com/search?q=${Uri.encode(url)}"
             }
         }
 
