@@ -1,34 +1,35 @@
+
 package com.nova.browser
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
+import android.widget.*
+import android.text.InputType
+import kotlin.math.abs
 
 class MainActivity : Activity() {
 
-    data class BrowserTab(val id: Int, val webView: WebView, var isHome: Boolean = true)
+    private data class BrowserTab(
+        val id: Int,
+        val webView: WebView,
+        var title: String = "صفحة جديدة"
+    )
 
     private val tabs = mutableListOf<BrowserTab>()
+    private val history = mutableListOf<Pair<String, String>>()
     private var currentTab: BrowserTab? = null
     private var nextId = 1
 
@@ -36,314 +37,645 @@ class MainActivity : Activity() {
     private lateinit var tabBar: LinearLayout
     private lateinit var address: EditText
     private lateinit var browserArea: FrameLayout
-    private lateinit var tabCount: TextView
+    private lateinit var tabCounter: TextView
+    private lateinit var tabViews: LinearLayout
 
-    private val bg = Color.rgb(5, 3, 12)
-    private val panel = Color.rgb(15, 8, 29)
-    private val purple = Color.rgb(135, 35, 255)
-    private val lightPurple = Color.rgb(190, 125, 255)
-    private val textColor = Color.rgb(238, 225, 255)
+    private val purple = Color.rgb(166, 65, 255)
+    private val backgroundColor = Color.rgb(7, 5, 14)
+    private val panelColor = Color.rgb(20, 15, 32)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = bg
-        window.navigationBarColor = Color.rgb(8, 5, 17)
-        window.decorView.systemUiVisibility = 0
         buildInterface()
         addTab()
     }
 
-    private fun rounded(color: Int, stroke: Int = Color.TRANSPARENT, radius: Float = 24f): GradientDrawable =
-        GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = radius
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    private fun rounded(
+        color: Int,
+        strokeColor: Int = purple,
+        radius: Int = 18,
+        strokeWidth: Int = 1
+    ): GradientDrawable {
+        return GradientDrawable().apply {
             setColor(color)
-            if (stroke != Color.TRANSPARENT) setStroke(dp(1.5f), stroke)
+            cornerRadius = dp(radius).toFloat()
+            setStroke(dp(strokeWidth), strokeColor)
         }
+    }
 
-    private fun dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
-
-    private fun label(text: String, size: Float, color: Int = textColor, bold: Boolean = false): TextView =
-        TextView(this).apply {
-            this.text = text
+    private fun makeText(
+        value: String,
+        size: Float,
+        color: Int = Color.WHITE,
+        bold: Boolean = false
+    ): TextView {
+        return TextView(this).apply {
+            text = value
             textSize = size
             setTextColor(color)
             gravity = Gravity.CENTER
             if (bold) setTypeface(null, Typeface.BOLD)
         }
+    }
 
-    private fun makeButton(text: String, width: Int = 48, onClick: () -> Unit): TextView =
-        label(text, 22f, lightPurple, true).apply {
-            background = rounded(panel, purple, dp(18f).toFloat())
-            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
-            setOnClickListener { onClick() }
-            layoutParams = LinearLayout.LayoutParams(dp(width.toFloat()), dp(48f)).apply {
-                setMargins(dp(3f), 0, dp(3f), 0)
+    private fun makeButton(
+        label: String,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 19f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(13), dp(11), dp(13), dp(11))
+            background = rounded(panelColor)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                animate().scaleX(0.94f).scaleY(0.94f)
+                    .setDuration(80).withEndAction {
+                        animate().scaleX(1f).scaleY(1f).setDuration(100).start()
+                    }.start()
+                onClick()
             }
         }
+    }
 
     private fun buildInterface() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-            setPadding(dp(8f), dp(5f), dp(8f), dp(6f))
+            setBackgroundColor(backgroundColor)
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
 
-        // Top tab strip: add tab, scrollable tabs, and app grid/menu.
-        val topTabs = LinearLayout(this).apply {
+        // Header
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(8))
         }
-        topTabs.addView(makeButton("+", 42) { addTab() })
 
-        tabBar = LinearLayout(this).apply {
+        val logo = makeText("Ⓝ", 31f, purple, true)
+        header.addView(logo, LinearLayout.LayoutParams(dp(48), dp(48)))
+
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        brand.addView(makeText("NOVA BROWSER", 18f, Color.WHITE, true))
+        brand.addView(makeText("متصفح سريع وآمن", 11f, purple))
+
+        header.addView(
+            brand,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+
+        val appsButton = makeButton("▦") {
+            showApps()
+        }
+        header.addView(appsButton, LinearLayout.LayoutParams(dp(48), dp(46)))
+
+        // Tabs bar
+        val tabsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(5), dp(8), dp(5))
         }
-        val tabsScroll = HorizontalScrollView(this).apply {
+
+        val addTabButton = makeButton("+") { addTab() }
+        tabsRow.addView(addTabButton, LinearLayout.LayoutParams(dp(48), dp(44)))
+
+        val tabScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            addView(tabBar)
+            addView(tabsRow)
         }
-        topTabs.addView(tabsScroll, LinearLayout.LayoutParams(0, dp(52f), 1f))
-        topTabs.addView(makeButton("▦", 48) { showMenu() })
 
-        // Rounded address/search field.
-        val addressRow = LinearLayout(this).apply {
+        tabBar = tabsRow
+        tabViews = tabsRow
+
+        // Address bar
+        val searchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(panel, purple, dp(28f).toFloat())
-            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+            setPadding(dp(12), dp(7), dp(12), dp(7))
         }
-        addressRow.addView(label("ⓘ", 20f, lightPurple), LinearLayout.LayoutParams(dp(38f), dp(48f)))
+
+        val infoButton = makeButton("ⓘ") {
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("NOVA BROWSER")
+                .setMessage("متصفح NOVA يعمل بمحرك Android WebView.")
+                .setPositiveButton("حسناً", null)
+                .show()
+        }
+
         address = EditText(this).apply {
             hint = "ابحث أو اكتب عنواناً"
-            setHintTextColor(Color.rgb(168, 145, 200))
+            textSize = 14f
             setTextColor(Color.WHITE)
-            textSize = 15f
+            setHintTextColor(Color.LTGRAY)
             singleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
-            background = null
-            setPadding(dp(5f), 0, dp(5f), 0)
+            setPadding(dp(12), 0, dp(12), 0)
+            background = rounded(Color.rgb(15, 11, 24), purple, 22, 2)
+
             setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_GO) { openAddress(); true } else false
+                if (actionId == EditorInfo.IME_ACTION_GO ||
+                    actionId == EditorInfo.IME_ACTION_DONE
+                ) {
+                    openAddress()
+                    true
+                } else false
             }
         }
-        addressRow.addView(address, LinearLayout.LayoutParams(0, dp(48f), 1f))
-        addressRow.addView(label("⌕", 30f, lightPurple), LinearLayout.LayoutParams(dp(38f), dp(48f)))
-        addressRow.setOnClickListener { address.requestFocus() }
 
-        browserArea = FrameLayout(this).apply { setBackgroundColor(bg) }
+        val searchButton = makeButton("⌕") { openAddress() }
 
-        // Persistent bottom navigation dock.
+        searchRow.addView(infoButton, LinearLayout.LayoutParams(dp(45), dp(48)))
+        searchRow.addView(
+            address,
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                setMargins(dp(7), 0, dp(7), 0)
+            }
+        )
+        searchRow.addView(searchButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+
+        // Browser area
+        browserArea = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+
+        // Bottom navigation
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = rounded(Color.rgb(12, 5, 24), purple, dp(32f).toFloat())
-            setPadding(dp(5f), dp(5f), dp(5f), dp(5f))
+            background = rounded(Color.rgb(13, 9, 22), purple, 30, 2)
+            setPadding(dp(5), dp(5), dp(5), dp(5))
         }
-        bottom.addView(makeButton("⋮", 42) { showMenu() })
-        tabCount = label("1", 19f, Color.WHITE, true).apply {
-            background = rounded(Color.rgb(35, 12, 64), lightPurple, dp(14f).toFloat())
-            layoutParams = LinearLayout.LayoutParams(dp(50f), dp(48f)).apply { setMargins(dp(8f), 0, dp(8f), 0) }
-            setOnClickListener { showTabPicker() }
-        }
-        bottom.addView(tabCount)
-        bottom.addView(makeButton("⌂", 50) { goHome() })
-        bottom.addView(makeButton("←", 50) { goBack() })
-        bottom.addView(makeButton("→", 50) { goForward() })
 
-        root.addView(topTabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52f)))
-        root.addView(addressRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54f)).apply {
-            setMargins(0, dp(7f), 0, dp(5f))
-        })
-        root.addView(browserArea, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(bottom, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(62f)).apply {
-            setMargins(0, dp(5f), 0, 0)
-        })
+        val menuButton = makeButton("⋮") {
+            showMenu(it)
+        }
+
+        tabCounter = makeText("1", 15f, purple, true)
+        tabCounter.background = rounded(panelColor, purple, 20, 1)
+        tabCounter.setPadding(dp(12), dp(10), dp(12), dp(10))
+        tabCounter.setOnClickListener { showTabs() }
+
+        val homeButton = makeButton("⌂") {
+            loadHomePage()
+        }
+
+        val backButton = makeButton("‹") {
+            currentTab?.webView?.let {
+                if (it.canGoBack()) it.goBack()
+            }
+        }
+
+        val forwardButton = makeButton("›") {
+            currentTab?.webView?.let {
+                if (it.canGoForward()) it.goForward()
+            }
+        }
+
+        val refreshButton = makeButton("↻") {
+            currentTab?.webView?.reload()
+        }
+
+        listOf(
+            menuButton,
+            tabCounter,
+            homeButton,
+            backButton,
+            forwardButton,
+            refreshButton
+        ).forEach {
+            bottom.addView(
+                it,
+                LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                    setMargins(dp(2), 0, dp(2), 0)
+                }
+            )
+        }
+
+        root.addView(header)
+
+        root.addView(
+            tabScroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(55)
+            )
+        )
+
+        root.addView(searchRow)
+
+        root.addView(
+            browserArea,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+
+        root.addView(
+            bottom,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(60)
+            ).apply {
+                setMargins(dp(10), dp(5), dp(10), dp(9))
+            }
+        )
+
         setContentView(root)
     }
 
     private fun addTab() {
         val id = nextId++
         val webView = WebView(this)
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            try { WebViewCompat.setProfile(webView, "nova_profile_$id") } catch (_: Exception) { }
-        }
+
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.allowFileAccess = false
         webView.settings.allowContentAccess = false
-        webView.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                if (url != null && !url.startsWith("https://nova.local/") && !url.startsWith("data:")) {
-                    tabs.firstOrNull { it.webView == view }?.let { tab ->
-                        tab.isHome = false
-                        (tab.webView.tag as? LinearLayout)?.let { chip ->
-                            (chip.getChildAt(0) as? TextView)?.text = Uri.parse(url).host ?: "موقع"
-                        }
-                    }
-                }
-                if (view == currentTab?.webView && currentTab?.isHome != true && url != null && !url.startsWith("data:")) {
-                    address.setText(url)
-                }
-            }
-            override fun onPageFinished(view: WebView?, url: String?) {
-                if (view == currentTab?.webView && currentTab?.isHome != true) address.setText(url ?: "")
-            }
-        }
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, progress: Int) {
-                if (view == currentTab?.webView) title = "NOVA BROWSER • $progress%"
-            }
-        }
+        webView.settings.setSupportZoom(true)
+        webView.settings.builtInZoomControls = true
+        webView.settings.displayZoomControls = false
 
         val tab = BrowserTab(id, webView)
         tabs.add(tab)
-        val tabChip = LinearLayout(this).apply {
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (view != currentTab?.webView || url == null) return
+
+                if (!url.startsWith("https://nova.local")) {
+                    address.setText(url)
+                    val pageTitle = view.title?.takeIf { it.isNotBlank() }
+                        ?: Uri.parse(url).host
+                        ?: "موقع"
+                    tab.title = pageTitle
+                    addToHistory(pageTitle, url)
+                } else {
+                    address.setText("")
+                    tab.title = "الرئيسية"
+                }
+
+                updateTabLabel(tab)
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                if (title != null && title.isNotBlank()) {
+                    tab.title = title
+                    updateTabLabel(tab)
+                }
+            }
+        }
+
+        addTabView(tab)
+        selectTab(tab)
+        loadHomePage()
+        updateCounter()
+        enableSwipe(webView)
+    }
+
+    private fun addTabView(tab: BrowserTab) {
+        val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = rounded(panel, purple, dp(24f).toFloat())
-            setPadding(dp(10f), 0, dp(7f), 0)
+            background = rounded(panelColor, purple, 22, 1)
+            setPadding(dp(7), 0, dp(7), 0)
         }
-        val tabTitle = label(if (tab.isHome) "🌐 الصفحة الرئيسية" else "Google", 12f)
-        val close = label("×", 19f, lightPurple, true).apply {
-            setPadding(dp(6f), 0, dp(3f), 0)
-            setOnClickListener { closeTab(tab) }
-        }
-        tabChip.addView(tabTitle)
-        tabChip.addView(close)
-        tabChip.tag = tab
-        tabChip.setOnClickListener { selectTab(tab) }
-        tabBar.addView(tabChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40f)).apply {
-            setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
-        })
-        webView.tag = tabChip
-        selectTab(tab)
-        showHome(tab)
+
+        val title = makeText("🌐 الرئيسية", 12f, Color.WHITE, true)
+        title.maxLines = 1
+        title.setOnClickListener { selectTab(tab) }
+
+        val close = makeText("×", 20f, purple, true)
+        close.setPadding(dp(5), 0, dp(5), 0)
+        close.setOnClickListener { closeTab(tab) }
+
+        container.addView(title)
+        container.addView(close)
+
+        tabBar.addView(
+            container,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(40)
+            ).apply {
+                setMargins(dp(4), 0, dp(4), 0)
+            }
+        )
+
+        container.tag = tab.id
+    }
+
+    private fun updateTabLabel(tab: BrowserTab) {
+        val container = tabBar.findViewWithTag<View>(tab.id) as? LinearLayout
+            ?: return
+        val title = container.getChildAt(0) as? TextView ?: return
+        title.text = "🌐 " + tab.title.take(13)
     }
 
     private fun selectTab(tab: BrowserTab) {
         currentTab = tab
         browserArea.removeAllViews()
+
         (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
-        browserArea.addView(tab.webView, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        ))
-        address.setText(if (tab.isHome) "" else tab.webView.url ?: "")
-        tabCount.text = tabs.size.toString()
-        tabs.forEach { item ->
-            (item.webView.tag as? View)?.background = rounded(
-                if (item == tab) Color.rgb(32, 10, 58) else panel,
-                if (item == tab) lightPurple else purple,
-                dp(24f).toFloat()
+
+        browserArea.addView(
+            tab.webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
-        }
-    }
+        )
 
-    private fun showHome(tab: BrowserTab = currentTab ?: return) {
-        tab.isHome = true
-        (tab.webView.tag as? LinearLayout)?.let { chip ->
-            (chip.getChildAt(0) as? TextView)?.text = "🌐 الصفحة الرئيسية"
-        }
-        if (tab == currentTab) address.setText("")
-        tab.webView.loadDataWithBaseURL("https://nova.local/", homeHtml(), "text/html", "UTF-8", null)
-    }
+        address.setText(
+            if (tab.webView.url?.startsWith("https://nova.local") == true) ""
+            else tab.webView.url ?: ""
+        )
 
-    private fun goHome() = showHome()
-
-    private fun openAddress() {
-        val raw = address.text.toString().trim()
-        if (raw.isBlank()) { goHome(); return }
-        val url = when {
-            raw.startsWith("https://") || raw.startsWith("http://") -> raw
-            raw.contains('.') && !raw.contains(' ') -> "https://$raw"
-            else -> "https://www.google.com/search?q=${Uri.encode(raw)}"
-        }
-        currentTab?.let { tab ->
-            tab.isHome = false
-            (tab.webView.tag as? LinearLayout)?.let { (it.getChildAt(0) as? TextView)?.text = Uri.parse(url).host ?: "موقع" }
-            tab.webView.loadUrl(url)
-        }
-    }
-
-    private fun goBack() {
-        currentTab?.webView?.let { if (it.canGoBack()) it.goBack() else goHome() }
-    }
-
-    private fun goForward() {
-        currentTab?.webView?.let { if (it.canGoForward()) it.goForward() }
+        updateCounter()
     }
 
     private fun closeTab(tab: BrowserTab) {
         if (tabs.size <= 1) {
-            Toast.makeText(this, "لازم يكون عندك تبويب واحد على الأقل", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "يجب إبقاء تبويب واحد على الأقل", Toast.LENGTH_SHORT).show()
             return
         }
+
         val index = tabs.indexOf(tab)
-        val isCurrent = currentTab == tab
+        val wasCurrent = currentTab == tab
+
         browserArea.removeView(tab.webView)
-        tabBar.removeView(tab.webView.tag as? View)
+        val tabView = tabBar.findViewWithTag<View>(tab.id)
+        if (tabView != null) tabBar.removeView(tabView)
+
         tab.webView.stopLoading()
         tab.webView.destroy()
         tabs.remove(tab)
-        tabCount.text = tabs.size.toString()
-        if (isCurrent) selectTab(tabs[(index - 1).coerceAtLeast(0)])
+
+        if (wasCurrent) {
+            selectTab(tabs[(index - 1).coerceAtLeast(0)])
+        }
+
+        updateCounter()
     }
 
-    private fun showTabPicker() {
-        val names = tabs.map { "تبويب ${it.id}${if (it == currentTab) " • الحالي" else ""}" }.toTypedArray()
-        android.app.AlertDialog.Builder(this)
-            .setTitle("التبويبات المفتوحة")
-            .setItems(names) { _, which -> selectTab(tabs[which]) }
-            .setPositiveButton("تبويب جديد") { _, _ -> addTab() }
+    private fun updateCounter() {
+        if (::tabCounter.isInitialized) {
+            tabCounter.text = tabs.size.toString()
+        }
+    }
+
+    private fun openAddress() {
+        var text = address.text.toString().trim()
+        if (text.isEmpty()) return
+
+        val url = if (text.startsWith("https://") || text.startsWith("http://")) {
+            text
+        } else if (text.contains(".") && !text.contains(" ")) {
+            "https://$text"
+        } else {
+            "https://www.google.com/search?q=${Uri.encode(text)}"
+        }
+
+        currentTab?.webView?.loadUrl(url)
+    }
+
+    private fun loadHomePage() {
+        val html = """
+            <!DOCTYPE html>
+            <html dir="rtl" lang="ar">
+            <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta charset="UTF-8">
+            <style>
+                * { box-sizing: border-box; }
+                body {
+                    margin: 0; padding: 25px 17px;
+                    background: radial-gradient(ellipse at top, #281044 0%, #10091c 40%, #05040a 100%);
+                    color: white; font-family: sans-serif; text-align: center;
+                }
+                .logo {
+                    margin: 35px auto 12px; width: 105px; height: 105px;
+                    border: 3px solid #a941ff; border-radius: 50%;
+                    display: flex; align-items: center; justify-content: center;
+                    font-size: 65px; font-weight: bold; color: #d6a0ff;
+                    box-shadow: 0 0 20px #a941ff, inset 0 0 20px #7520b8;
+                }
+                h1 { font-size: 25px; margin: 12px 0 5px; }
+                .sub { color: #c99aff; font-size: 14px; }
+                .search {
+                    margin: 32px 0 25px; padding: 20px 15px;
+                    border: 1px solid #a941ff; border-radius: 22px;
+                    background: rgba(25,14,40,.8);
+                    box-shadow: 0 0 15px rgba(169,65,255,.35);
+                }
+                .google { font-size: 28px; font-weight: bold; }
+                .google span:nth-child(1) {color:#4285F4}
+                .google span:nth-child(2) {color:#EA4335}
+                .google span:nth-child(3) {color:#FBBC05}
+                .google span:nth-child(4) {color:#4285F4}
+                .google span:nth-child(5) {color:#34A853}
+                .google span:nth-child(6) {color:#EA4335}
+                .hint { color: #d7c4e8; font-size: 13px; line-height: 1.8; }
+                h3 { text-align: right; margin: 30px 0 14px; }
+                .sites { display: flex; justify-content: space-between; gap: 8px; }
+                .site {
+                    text-decoration: none; color: white; flex: 1;
+                    background: #100b19; border: 1px solid #8d35d0;
+                    border-radius: 15px; padding: 13px 2px;
+                    box-shadow: 0 0 10px rgba(169,65,255,.2);
+                    font-size: 12px;
+                }
+                .ico { display: block; font-size: 25px; margin-bottom: 8px; }
+                .extra {
+                    display: block; margin-top: 13px; padding: 15px;
+                    border: 1px solid #8d35d0; border-radius: 15px;
+                    color: white; text-decoration: none; background: #100b19;
+                }
+            </style>
+            </head>
+            <body>
+                <div class="logo">N</div>
+                <h1>NOVA BROWSER</h1>
+                <div class="sub">متصفح سريع وآمن</div>
+
+                <div class="search">
+                    <div class="google">
+                        <span>G</span><span>o</span><span>o</span><span>g</span><span>l</span><span>e</span>
+                    </div>
+                    <h3 style="text-align:center">ابدأ من شريط العنوان</h3>
+                    <div class="hint">
+                        اكتب كلمة للبحث في Google أو أدخل عنوان موقع لفتحه مباشرة
+                    </div>
+                </div>
+
+                <h3>وصول سريع ⚡</h3>
+                <div class="sites">
+                    <a class="site" href="https://www.facebook.com"><span class="ico">📘</span>Facebook</a>
+                    <a class="site" href="https://x.com"><span class="ico">𝕏</span>X</a>
+                    <a class="site" href="https://www.youtube.com"><span class="ico">▶️</span>YouTube</a>
+                    <a class="site" href="https://www.google.com"><span class="ico">🔎</span>Google</a>
+                </div>
+
+                <a class="extra" href="https://fcms.cbl.gov.ly/">🛡️ زيارة رابط الاختبار المؤقت</a>
+            </body>
+            </html>
+        """.trimIndent()
+
+        currentTab?.webView?.loadDataWithBaseURL(
+            "https://nova.local/",
+            html,
+            "text/html",
+            "UTF-8",
+            null
+        )
+    }
+
+    private fun addToHistory(title: String, url: String) {
+        if (url.isBlank() || url.startsWith("https://nova.local")) return
+        if (history.lastOrNull()?.second != url) {
+            history.add(title to url)
+            if (history.size > 100) history.removeAt(0)
+        }
+    }
+
+    private fun showHistory() {
+        if (history.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("السجل")
+                .setMessage("لا توجد زيارات حديثة في هذه الجلسة.")
+                .setPositiveButton("حسناً", null)
+                .show()
+            return
+        }
+
+        val entries = history.asReversed().map { "${it.first}\n${it.second}" }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("مكتبة الأخيرة")
+            .setItems(entries) { _, which ->
+                currentTab?.webView?.loadUrl(history.asReversed()[which].second)
+            }
+            .setNeutralButton("مسح السجل") { _, _ ->
+                history.clear()
+                Toast.makeText(this, "تم مسح سجل هذه الجلسة", Toast.LENGTH_SHORT).show()
+            }
             .setNegativeButton("إغلاق", null)
             .show()
     }
 
-    private fun showMenu() {
-        val items = arrayOf("تبويب جديد", "الصفحة الرئيسية", "إعادة تحميل", "المكتبة الأخيرة", "الإعدادات")
-        android.app.AlertDialog.Builder(this)
-            .setTitle("NOVA BROWSER")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> addTab()
-                    1 -> goHome()
-                    2 -> currentTab?.webView?.reload()
-                    3 -> Toast.makeText(this, "المكتبة الأخيرة ستتوفر في تحديث لاحق", Toast.LENGTH_SHORT).show()
-                    4 -> Toast.makeText(this, "إعدادات NOVA", Toast.LENGTH_SHORT).show()
-                }
-            }.show()
+    private fun showApps() {
+        val sites = arrayOf(
+            "Google",
+            "YouTube",
+            "X",
+            "Facebook"
+        )
+        val urls = arrayOf(
+            "https://www.google.com",
+            "https://www.youtube.com",
+            "https://x.com",
+            "https://www.facebook.com"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("تطبيقات ومواقع")
+            .setItems(sites) { _, which ->
+                currentTab?.webView?.loadUrl(urls[which])
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
     }
 
-    private fun homeHtml(): String = """
-<!doctype html><html lang="ar" dir="rtl"><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<meta charset="utf-8"><style>
-*{box-sizing:border-box}body{margin:0;background:#05030c;color:#eee1ff;font-family:Arial,sans-serif;overflow-x:hidden}
-body:before{content:'';position:fixed;inset:0;background:radial-gradient(ellipse at 50% 34%,#26005d 0,transparent 48%),radial-gradient(ellipse at 10% 60%,#170044 0,transparent 40%),radial-gradient(ellipse at 90% 52%,#190044 0,transparent 40%);z-index:-1}
-.wrap{padding:12px 14px 22px;text-align:center}.logo{margin:30px auto 8px;width:130px;height:130px;position:relative;display:flex;align-items:center;justify-content:center;font-size:92px;font-weight:900;font-style:italic;color:#6c16ff;text-shadow:0 0 12px #8c31ff,0 0 35px #6200ff}
-.logo:after{content:'';position:absolute;width:150px;height:45px;border:5px solid #a94cff;border-radius:50%;transform:rotate(-28deg);box-shadow:0 0 15px #8c24ff;}
-.brand{font-size:36px;font-weight:bold;letter-spacing:-1px;margin:0}.brand span{color:#b300ff;text-shadow:0 0 14px #9000ff}.subtitle{font-size:18px;color:#c8b4ef;margin:6px 0 28px}
-.searchcard{border:1px solid #9a35ff;border-radius:25px;padding:16px 15px;box-shadow:0 0 15px #5e00a8,inset 0 0 16px #24004b;display:flex;gap:12px;align-items:center;text-align:right;margin:0 0 28px;background:linear-gradient(135deg,#130820,#08040f)}
-.g{font-size:42px;font-weight:bold;background:conic-gradient(#4285f4 0 25%,#34a853 25% 45%,#fbbc05 45% 65%,#ea4335 65% 82%,#4285f4 82%);-webkit-background-clip:text;color:transparent}.hint{font-size:17px;font-weight:bold}.small{font-size:14px;color:#bda5e8;line-height:1.7;margin-top:5px}
-.section{text-align:right;font-size:19px;font-weight:bold;margin:20px 2px 12px;color:#d9c6ff}.shortcuts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.shortcut{color:#e7d7ff;text-decoration:none;font-size:12px}.tile{height:78px;border:1px solid #a13bff;border-radius:20px;background:linear-gradient(145deg,#190b2c,#07030e);box-shadow:0 0 10px #4d008b;display:flex;align-items:center;justify-content:center;margin-bottom:7px;font-size:37px;font-weight:bold}.yt{color:#ff1717}.x{color:white}.fb{color:#1877f2}.rowcard{display:flex;align-items:center;justify-content:space-between;border:1px solid #8f2aff;border-radius:23px;padding:14px 16px;margin:14px 0;background:linear-gradient(110deg,#170927,#08040e);box-shadow:0 0 10px #480080;font-size:16px}.rowcard .ico{font-size:25px;color:#b45cff}.rowcard .arrow{font-size:27px;color:#a94cff}
-</style></head><body><div class="wrap">
-<div class="logo">N</div><h1 class="brand"><span>NOVA</span> BROWSER</h1><div class="subtitle">متصفح سريع وآمن</div>
-<a href="https://www.google.com" style="text-decoration:none;color:inherit"><div class="searchcard"><div class="g">G</div><div style="flex:1"><div class="hint">ابدأ من شريط العنوان</div><div class="small">اكتب كلمة للبحث في Google أو أدخل عنوان موقع لفتحه مباشرة.</div></div><div style="font-size:28px;color:#b45cff">⌕</div></div></a>
-<div class="section">⚡ وصول سريع</div><div class="shortcuts">
-<a class="shortcut" href="https://www.google.com"><div class="tile"><span class="g">G</span></div>Google</a>
-<a class="shortcut" href="https://www.youtube.com"><div class="tile yt">▶</div>YouTube</a>
-<a class="shortcut" href="https://x.com"><div class="tile x">𝕏</div>X</a>
-<a class="shortcut" href="https://www.facebook.com"><div class="tile fb">f</div>Facebook</a></div>
-<a href="https://www.google.com" style="text-decoration:none;color:inherit"><div class="rowcard"><span class="ico">▤◷</span><span>مكتبة الأخيرة</span><span class="arrow">›</span></div></a>
-<a href="https://www.google.com" style="text-decoration:none;color:inherit"><div class="rowcard"><span class="ico">⬟</span><span>زيارة رابط الاختيار الموقت</span><span class="arrow">›</span></div></a>
-</div></body></html>
-""".trimIndent()
+    private fun showMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add("مكتبة الأخيرة")
+        popup.menu.add("الصفحة الرئيسية")
+        popup.menu.add("تبويب جديد")
+        popup.menu.add("إغلاق التبويب الحالي")
+        popup.menu.add("زيارة رابط الاختبار المؤقت")
+
+        popup.setOnMenuItemClickListener {
+            when (it.title.toString()) {
+                "مكتبة الأخيرة" -> showHistory()
+                "الصفحة الرئيسية" -> loadHomePage()
+                "تبويب جديد" -> addTab()
+                "إغلاق التبويب الحالي" -> currentTab?.let { tab -> closeTab(tab) }
+                "زيارة رابط الاختبار المؤقت" ->
+                    currentTab?.webView?.loadUrl("https://fcms.cbl.gov.ly/")
+            }
+            true
+        }
+        popup.show()
+    }
+
+    private fun showTabs() {
+        val names = tabs.map { "تبويب ${it.id} - ${it.title}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("التبويبات المفتوحة (${tabs.size})")
+            .setItems(names) { _, which ->
+                selectTab(tabs[which])
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
+    private fun enableSwipe(webView: WebView) {
+        var startX = 0f
+        var startY = 0f
+
+        webView.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.x
+                    startY = event.y
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - startX
+                    val dy = event.y - startY
+
+                    if (abs(dx) > dp(110) && abs(dx) > abs(dy) * 1.5f) {
+                        if (dx > 0 && webView.canGoBack()) {
+                            webView.goBack()
+                        } else if (dx < 0 && webView.canGoForward()) {
+                            webView.goForward()
+                        }
+                    }
+                }
+            }
+            false
+        }
+    }
+
+    override fun onDestroy() {
+        tabs.forEach {
+            it.webView.stopLoading()
+            it.webView.destroy()
+        }
+        tabs.clear()
+        super.onDestroy()
+    }
 
     @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
         val webView = currentTab?.webView
-        if (webView != null && webView.canGoBack() && currentTab?.isHome != true) webView.goBack()
-        else if (currentTab?.isHome != true) goHome()
-        else super.onBackPressed()
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            super.onBackPressed()
+        }
     }
 }
