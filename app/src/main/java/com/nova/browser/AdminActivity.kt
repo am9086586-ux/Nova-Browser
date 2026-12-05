@@ -3,73 +3,28 @@ package com.nova.browser
 
 import android.app.Activity
 import android.os.Bundle
+import android.content.Intent
+import android.graphics.Color
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
-import android.content.Intent
 
 class AdminActivity : Activity() {
 
     private lateinit var auth: FirebaseAuth
 
-    private val googleLauncher =
-        registerForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-        ) { result ->
-
-            if (result.resultCode != RESULT_OK) {
-                showMessage("تم إلغاء تسجيل الدخول")
-                return@registerForActivityResult
-            }
-
-            val task = GoogleSignIn.getSignedInAccountFromIntent(
-                result.data
-            )
-
-            try {
-                val account = task.getResult(ApiException::class.java)
-                val idToken = account.idToken
-
-                if (idToken == null) {
-                    showMessage("تعذر الحصول على رمز Google")
-                    return@registerForActivityResult
-                }
-
-                val credential =
-                    GoogleAuthProvider.getCredential(idToken, null)
-
-                auth.signInWithCredential(credential)
-                    .addOnCompleteListener { login ->
-
-                        if (!login.isSuccessful) {
-                            showMessage("فشل تسجيل الدخول")
-                            return@addOnCompleteListener
-                        }
-
-                        val user = auth.currentUser
-
-                        if (
-                            user?.email == "am9086586@gmail.com" &&
-                            user.isEmailVerified
-                        ) {
-                            showAdminScreen()
-                        } else {
-                            auth.signOut()
-                            showMessage("هذا الحساب ليس حساب الأدمن")
-                        }
-                    }
-
-            } catch (e: ApiException) {
-                showMessage("تعذر تسجيل الدخول باستخدام Google")
-            }
-        }
+    companion object {
+        private const val REQUEST_GOOGLE_SIGN_IN = 1001
+        private const val ADMIN_EMAIL = "am9086586@gmail.com"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,7 +34,8 @@ class AdminActivity : Activity() {
         val user = auth.currentUser
 
         if (
-            user?.email == "am9086586@gmail.com" &&
+            user != null &&
+            user.email == ADMIN_EMAIL &&
             user.isEmailVerified
         ) {
             showAdminScreen()
@@ -91,22 +47,22 @@ class AdminActivity : Activity() {
     private fun showLoginScreen() {
         val layout = createLayout()
 
-        val title = TextView(this).apply {
-            text = "NOVA ADMIN"
-            textSize = 27f
-            setTextColor(0xFFA641FF.toInt())
-            gravity = Gravity.CENTER
-        }
+        val title = makeText("NOVA ADMIN", 28f)
+        val description = makeText(
+            "تسجيل دخول المسؤول",
+            17f
+        )
 
-        val button = Button(this).apply {
-            text = "تسجيل الدخول بحساب Google"
+        val loginButton = Button(this).apply {
+            text = "تسجيل الدخول باستخدام Google"
             setOnClickListener {
                 startGoogleLogin()
             }
         }
 
         layout.addView(title)
-        layout.addView(button)
+        layout.addView(description)
+        layout.addView(loginButton)
 
         setContentView(layout)
     }
@@ -124,34 +80,90 @@ class AdminActivity : Activity() {
 
             val client = GoogleSignIn.getClient(this, options)
 
-            googleLauncher.launch(client.signInIntent)
+            startActivityForResult(
+                client.signInIntent,
+                REQUEST_GOOGLE_SIGN_IN
+            )
 
         } catch (e: Exception) {
-            showMessage("تعذر إعداد تسجيل الدخول: ${e.message}")
+            showMessage("تعذر بدء تسجيل الدخول: ${e.message}")
+        }
+    }
+
+    @Deprecated("Deprecated Android API")
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode != REQUEST_GOOGLE_SIGN_IN) return
+
+        if (resultCode != RESULT_OK || data == null) {
+            showMessage("تم إلغاء تسجيل الدخول")
+            return
+        }
+
+        try {
+            val task = GoogleSignIn
+                .getSignedInAccountFromIntent(data)
+
+            val account = task.getResult(ApiException::class.java)
+            val idToken = account.idToken
+
+            if (idToken.isNullOrBlank()) {
+                showMessage("تعذر الحصول على رمز Google")
+                return
+            }
+
+            val credential =
+                GoogleAuthProvider.getCredential(idToken, null)
+
+            auth.signInWithCredential(credential)
+                .addOnCompleteListener { result ->
+
+                    if (!result.isSuccessful) {
+                        showMessage("فشل تسجيل الدخول")
+                        return@addOnCompleteListener
+                    }
+
+                    val user = auth.currentUser
+
+                    if (
+                        user?.email == ADMIN_EMAIL &&
+                        user.isEmailVerified
+                    ) {
+                        showAdminScreen()
+                    } else {
+                        auth.signOut()
+                        showMessage("هذا الحساب غير مصرح له")
+                        showLoginScreen()
+                    }
+                }
+
+        } catch (e: ApiException) {
+            showMessage("فشل تسجيل Google: ${e.statusCode}")
         }
     }
 
     private fun showAdminScreen() {
         val layout = createLayout()
 
-        val title = TextView(this).apply {
-            text = "لوحة تحكم NOVA"
-            textSize = 25f
-            setTextColor(0xFFA641FF.toInt())
-            gravity = Gravity.CENTER
-        }
+        val title = makeText("NOVA ADMIN", 27f)
+        val message = makeText(
+            "تم تسجيل دخول الأدمن بنجاح",
+            18f
+        )
 
-        val account = TextView(this).apply {
-            text = "تم تسجيل دخول الأدمن"
-            textSize = 17f
-            setTextColor(0xFFFFFFFF.toInt())
-            gravity = Gravity.CENTER
-        }
+        val email = makeText(ADMIN_EMAIL, 14f)
 
-        val logout = Button(this).apply {
+        val logoutButton = Button(this).apply {
             text = "تسجيل الخروج"
+
             setOnClickListener {
                 auth.signOut()
+
                 GoogleSignIn.getClient(
                     this@AdminActivity,
                     GoogleSignInOptions.Builder(
@@ -164,8 +176,9 @@ class AdminActivity : Activity() {
         }
 
         layout.addView(title)
-        layout.addView(account)
-        layout.addView(logout)
+        layout.addView(message)
+        layout.addView(email)
+        layout.addView(logoutButton)
 
         setContentView(layout)
     }
@@ -174,8 +187,21 @@ class AdminActivity : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(30, 30, 30, 30)
-            setBackgroundColor(0xFF07050E.toInt())
+            setPadding(35, 35, 35, 35)
+            setBackgroundColor(Color.rgb(7, 5, 14))
+        }
+    }
+
+    private fun makeText(
+        value: String,
+        size: Float
+    ): TextView {
+        return TextView(this).apply {
+            text = value
+            textSize = size
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(10, 15, 10, 15)
         }
     }
 
