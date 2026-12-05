@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -19,11 +20,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.*
 import android.text.InputType
+import android.util.Log
 import kotlin.math.abs
 
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.FieldValue
 
 class MainActivity : Activity() {
 
@@ -402,6 +405,37 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
+    // SAVE DEVICE AND LAST LOGIN
+    // =====================================================
+
+    private fun recordDeviceLogin(
+        code: String,
+        personName: String
+    ) {
+        val user = firebaseAuth.currentUser ?: return
+
+        val deviceName =
+            "${Build.MANUFACTURER} ${Build.MODEL}".take(100)
+
+        val deviceData = hashMapOf(
+            "code" to code,
+            "personName" to personName,
+            "deviceName" to deviceName,
+            "lastLoginAt" to FieldValue.serverTimestamp()
+        )
+
+        firestore.collection("devices")
+            .document(user.uid)
+            .set(deviceData)
+            .addOnFailureListener { error ->
+                Log.e(
+                    "NOVA_DEVICE",
+                    "Failed to save login: ${error.message}"
+                )
+            }
+    }
+
+    // =====================================================
     // FIREBASE FIRST LOGIN VERIFICATION
     // =====================================================
 
@@ -412,7 +446,6 @@ class MainActivity : Activity() {
 
         fun checkCode() {
 
-            // التحقق من الخادم مباشرة، وليس نسخة مخزنة مؤقتاً
             firestore.collection("access_codes")
                 .document(code)
                 .get(Source.SERVER)
@@ -432,6 +465,9 @@ class MainActivity : Activity() {
                             "مرحباً $personName",
                             Toast.LENGTH_LONG
                         ).show()
+
+                        // تسجيل الجهاز ووقت الدخول
+                        recordDeviceLogin(code, personName)
 
                         result(true, "تم التحقق")
 
@@ -483,6 +519,13 @@ class MainActivity : Activity() {
                         document.getBoolean("active") == true
 
                     if (document.exists() && isActive) {
+
+                        val personName =
+                            document.getString("personName")
+                                ?: "ضيف NOVA"
+
+                        // تحديث آخر دخول للجهاز
+                        recordDeviceLogin(code, personName)
 
                         // الرمز لا يزال صالحاً
                         openBrowser()
