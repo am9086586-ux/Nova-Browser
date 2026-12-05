@@ -20,8 +20,10 @@ import android.webkit.WebViewClient
 import android.widget.*
 import android.text.InputType
 import kotlin.math.abs
+
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 
 class MainActivity : Activity() {
 
@@ -47,6 +49,11 @@ class MainActivity : Activity() {
     private val backgroundColor = Color.rgb(7, 5, 14)
     private val panelColor = Color.rgb(20, 15, 32)
 
+    // حفظ رمز NOVA محلياً
+    private val accessPrefs by lazy {
+        getSharedPreferences("nova_access", MODE_PRIVATE)
+    }
+
     // Firebase
     private val firebaseAuth by lazy {
         FirebaseAuth.getInstance()
@@ -56,9 +63,20 @@ class MainActivity : Activity() {
         FirebaseFirestore.getInstance()
     }
 
+    // =====================================================
+    // APP START
+    // =====================================================
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        showEntryScreen()
+
+        val savedCode = accessPrefs.getString("access_code", null)
+
+        if (!savedCode.isNullOrBlank()) {
+            verifySavedGuestCode(savedCode)
+        } else {
+            showEntryScreen()
+        }
     }
 
     private fun dp(value: Int): Int {
@@ -89,7 +107,10 @@ class MainActivity : Activity() {
             textSize = size
             setTextColor(color)
             gravity = Gravity.CENTER
-            if (bold) setTypeface(null, Typeface.BOLD)
+
+            if (bold) {
+                setTypeface(null, Typeface.BOLD)
+            }
         }
     }
 
@@ -140,8 +161,6 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
 
-        // Hidden admin N at the top-right
-
         val topRow = FrameLayout(this)
 
         val hiddenAdminButton = TextView(this).apply {
@@ -170,7 +189,6 @@ class MainActivity : Activity() {
         )
 
         adminParams.gravity = Gravity.TOP or Gravity.END
-
         topRow.addView(hiddenAdminButton, adminParams)
 
         screen.addView(
@@ -180,8 +198,6 @@ class MainActivity : Activity() {
                 dp(55)
             )
         )
-
-        // NOVA logo
 
         val logo = TextView(this).apply {
             text = "N"
@@ -206,50 +222,33 @@ class MainActivity : Activity() {
             }
         )
 
-        val title = makeText(
-            "NOVA BROWSER",
-            27f,
-            Color.WHITE,
-            true
-        )
-
         screen.addView(
-            title,
+            makeText("NOVA BROWSER", 27f, Color.WHITE, true),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(45)
             )
         )
 
-        val subtitle = makeText(
-            "متصفح سريع وآمن",
-            15f,
-            purple
-        )
-
         screen.addView(
-            subtitle,
+            makeText("متصفح سريع وآمن", 15f, purple),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(35)
             )
         )
 
-        val description = makeText(
-            "مرحباً بك في تجربة NOVA",
-            14f,
-            Color.LTGRAY
-        )
-
         screen.addView(
-            description,
+            makeText(
+                "مرحباً بك في تجربة NOVA",
+                14f,
+                Color.LTGRAY
+            ),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(45)
             )
         )
-
-        // Guest button
 
         val guestButton = makeButton("دخول كضيف") {
             showGuestCodeDialog()
@@ -272,28 +271,24 @@ class MainActivity : Activity() {
             }
         )
 
-        val hint = makeText(
-            "يتطلب دخول الضيف رمز NOVA صالحاً",
-            12f,
-            Color.LTGRAY
-        )
-
         screen.addView(
-            hint,
+            makeText(
+                "يتطلب دخول الضيف رمز NOVA صالحاً",
+                12f,
+                Color.LTGRAY
+            ),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(40)
             )
         )
 
-        val version = makeText(
-            "NOVA BROWSER • 1.0",
-            11f,
-            Color.rgb(130, 110, 150)
-        )
-
         screen.addView(
-            version,
+            makeText(
+                "NOVA BROWSER • 1.0",
+                11f,
+                Color.rgb(130, 110, 150)
+            ),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(35)
@@ -315,6 +310,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
             setSingleLine(true)
+
             inputType =
                 InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
@@ -379,8 +375,15 @@ class MainActivity : Activity() {
                 verifyGuestCode(code) { success, message ->
 
                     if (success) {
+
+                        // حفظ الرمز بعد نجاح التحقق فقط
+                        accessPrefs.edit()
+                            .putString("access_code", code)
+                            .apply()
+
                         dialog.dismiss()
                         openBrowser()
+
                     } else {
                         continueButton.isEnabled = true
                         continueButton.text = "متابعة"
@@ -399,7 +402,7 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // FIREBASE CODE VERIFICATION
+    // FIREBASE FIRST LOGIN VERIFICATION
     // =====================================================
 
     private fun verifyGuestCode(
@@ -409,9 +412,10 @@ class MainActivity : Activity() {
 
         fun checkCode() {
 
+            // التحقق من الخادم مباشرة، وليس نسخة مخزنة مؤقتاً
             firestore.collection("access_codes")
                 .document(code)
-                .get()
+                .get(Source.SERVER)
                 .addOnSuccessListener { document ->
 
                     val isActive =
@@ -441,12 +445,10 @@ class MainActivity : Activity() {
                 .addOnFailureListener {
                     result(
                         false,
-                        "تعذر التحقق من الرمز. تحقق من الإنترنت وقواعد Firestore."
+                        "تعذر التحقق من الرمز. تحقق من الإنترنت."
                     )
                 }
         }
-
-        // Reuse existing Firebase session if available
 
         if (firebaseAuth.currentUser != null) {
             checkCode()
@@ -458,13 +460,146 @@ class MainActivity : Activity() {
                 .addOnFailureListener {
                     result(
                         false,
-                        "تعذر تسجيل الدخول. تحقق من اتصال الإنترنت وإعدادات Firebase."
+                        "تعذر تسجيل الدخول. تحقق من الإنترنت وإعدادات Firebase."
                     )
                 }
         }
     }
 
-    // Open the original browser after successful verification
+    // =====================================================
+    // VERIFY SAVED CODE WHEN APP STARTS
+    // =====================================================
+
+    private fun verifySavedGuestCode(code: String) {
+
+        fun checkCode() {
+
+            firestore.collection("access_codes")
+                .document(code)
+                .get(Source.SERVER)
+                .addOnSuccessListener { document ->
+
+                    val isActive =
+                        document.getBoolean("active") == true
+
+                    if (document.exists() && isActive) {
+
+                        // الرمز لا يزال صالحاً
+                        openBrowser()
+
+                    } else {
+
+                        // الرمز محذوف أو معطل
+                        accessPrefs.edit()
+                            .remove("access_code")
+                            .apply()
+
+                        showEntryScreen()
+
+                        Toast.makeText(
+                            this,
+                            "الرمز محذوف أو معطل، أدخل رمزاً جديداً",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+                .addOnFailureListener {
+
+                    // لا نمسح الرمز عند فشل الاتصال
+                    showSavedCodeRetryScreen(code)
+                }
+        }
+
+        if (firebaseAuth.currentUser != null) {
+            checkCode()
+        } else {
+            firebaseAuth.signInAnonymously()
+                .addOnSuccessListener {
+                    checkCode()
+                }
+                .addOnFailureListener {
+                    showSavedCodeRetryScreen(code)
+                }
+        }
+    }
+
+    // =====================================================
+    // RETRY SCREEN
+    // =====================================================
+
+    private fun showSavedCodeRetryScreen(code: String) {
+
+        val screen = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(25), dp(25), dp(25), dp(25))
+            setBackgroundColor(backgroundColor)
+        }
+
+        val logo = TextView(this).apply {
+            text = "N"
+            textSize = 50f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = rounded(
+                Color.rgb(48, 22, 73),
+                purple,
+                100,
+                2
+            )
+        }
+
+        screen.addView(
+            logo,
+            LinearLayout.LayoutParams(dp(95), dp(95)).apply {
+                bottomMargin = dp(20)
+            }
+        )
+
+        screen.addView(
+            makeText(
+                "NOVA BROWSER",
+                25f,
+                Color.WHITE,
+                true
+            )
+        )
+
+        screen.addView(
+            makeText(
+                "تعذر الاتصال للتحقق من رمزك المحفوظ",
+                15f,
+                Color.LTGRAY
+            )
+        )
+
+        screen.addView(
+            makeText(
+                "رمزك محفوظ ولن تحتاج إلى إدخاله من جديد",
+                13f,
+                purple
+            )
+        )
+
+        screen.addView(
+            makeButton("إعادة المحاولة") {
+                verifySavedGuestCode(code)
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(55)
+            ).apply {
+                topMargin = dp(22)
+            }
+        )
+
+        setContentView(screen)
+    }
+
+    // =====================================================
+    // OPEN BROWSER
+    // =====================================================
 
     private fun openBrowser() {
         buildInterface()
@@ -476,6 +611,7 @@ class MainActivity : Activity() {
     // =====================================================
 
     private fun buildInterface() {
+
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(backgroundColor)
@@ -489,8 +625,6 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(10), dp(14), dp(8))
         }
-
-        // NOVA logo - opens AdminActivity
 
         val logo = makeText("Ⓝ", 31f, purple, true)
 
@@ -749,9 +883,12 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    // Add tab
+    // =====================================================
+    // TABS
+    // =====================================================
 
     private fun addTab() {
+
         val id = nextId++
         val webView = WebView(this)
 
@@ -823,9 +960,8 @@ class MainActivity : Activity() {
         enableSwipe(webView)
     }
 
-    // Create tab button
-
     private fun addTabView(tab: BrowserTab) {
+
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -875,6 +1011,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateTabLabel(tab: BrowserTab) {
+
         val container =
             tabBar.findViewWithTag<View>(tab.id) as? LinearLayout
                 ?: return
@@ -885,9 +1022,8 @@ class MainActivity : Activity() {
         title.text = "🌐 " + tab.title.take(13)
     }
 
-    // Select tab
-
     private fun selectTab(tab: BrowserTab) {
+
         currentTab = tab
         browserArea.removeAllViews()
 
@@ -914,9 +1050,8 @@ class MainActivity : Activity() {
         updateCounter()
     }
 
-    // Close tab
-
     private fun closeTab(tab: BrowserTab) {
+
         if (tabs.size <= 1) {
             Toast.makeText(
                 this,
@@ -956,9 +1091,12 @@ class MainActivity : Activity() {
         }
     }
 
-    // Search and open address
+    // =====================================================
+    // SEARCH
+    // =====================================================
 
     private fun openAddress() {
+
         val text = address.text.toString().trim()
 
         if (text.isEmpty()) return
@@ -980,9 +1118,12 @@ class MainActivity : Activity() {
         currentTab?.webView?.loadUrl(url)
     }
 
-    // Home page
+    // =====================================================
+    // HOME PAGE
+    // =====================================================
 
     private fun loadHomePage() {
+
         val html = """
             <!DOCTYPE html>
             <html dir="rtl" lang="ar">
@@ -1137,9 +1278,12 @@ class MainActivity : Activity() {
         )
     }
 
-    // History
+    // =====================================================
+    // HISTORY
+    // =====================================================
 
     private fun addToHistory(title: String, url: String) {
+
         if (
             url.isBlank() ||
             url.startsWith("https://nova.local")
@@ -1157,6 +1301,7 @@ class MainActivity : Activity() {
     }
 
     private fun showHistory() {
+
         if (history.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("السجل")
@@ -1194,9 +1339,12 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // Apps
+    // =====================================================
+    // APPS
+    // =====================================================
 
     private fun showApps() {
+
         val sites = arrayOf(
             "Google",
             "YouTube",
@@ -1220,9 +1368,12 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // Menu
+    // =====================================================
+    // MENU
+    // =====================================================
 
     private fun showMenu(anchor: View) {
+
         val popup = PopupMenu(this, anchor)
 
         popup.menu.add("مكتبة الأخيرة")
@@ -1260,9 +1411,12 @@ class MainActivity : Activity() {
         popup.show()
     }
 
-    // Tabs list
+    // =====================================================
+    // TABS LIST
+    // =====================================================
 
     private fun showTabs() {
+
         val names = tabs.map {
             "تبويب ${it.id} - ${it.title}"
         }.toTypedArray()
@@ -1276,9 +1430,12 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // Swipe navigation
+    // =====================================================
+    // SWIPE NAVIGATION
+    // =====================================================
 
     private fun enableSwipe(webView: WebView) {
+
         var startX = 0f
         var startY = 0f
 
@@ -1319,18 +1476,25 @@ class MainActivity : Activity() {
         }
     }
 
+    // =====================================================
+    // CLEANUP
+    // =====================================================
+
     override fun onDestroy() {
+
         tabs.forEach {
             it.webView.stopLoading()
             it.webView.destroy()
         }
 
         tabs.clear()
+
         super.onDestroy()
     }
 
     @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
+
         val webView = currentTab?.webView
 
         if (webView != null && webView.canGoBack()) {
