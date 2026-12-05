@@ -102,10 +102,10 @@ class AdminActivity : Activity() {
         }
 
         try {
-            val task = GoogleSignIn.getSignedInAccountFromIntent(data)
+            val task =
+                GoogleSignIn.getSignedInAccountFromIntent(data)
 
             val account = task.getResult(ApiException::class.java)
-
             val idToken = account.idToken
 
             if (idToken.isNullOrBlank()) {
@@ -142,9 +142,7 @@ class AdminActivity : Activity() {
                 }
 
         } catch (e: ApiException) {
-            showMessage(
-                "خطأ Google رقم ${e.statusCode}: ${e.status.message}"
-            )
+            showMessage("خطأ Google رقم ${e.statusCode}")
         } catch (e: Exception) {
             showMessage("خطأ: ${e.message}")
         }
