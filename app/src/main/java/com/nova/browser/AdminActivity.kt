@@ -40,7 +40,8 @@ class AdminActivity : Activity() {
 
         val user = auth.currentUser
 
-        if (user != null &&
+        if (
+            user != null &&
             user.email == ADMIN_EMAIL &&
             user.isEmailVerified
         ) {
@@ -58,7 +59,9 @@ class AdminActivity : Activity() {
 
         val loginButton = Button(this).apply {
             text = "تسجيل الدخول باستخدام Google"
-            setOnClickListener { startGoogleLogin() }
+            setOnClickListener {
+                startGoogleLogin()
+            }
         }
 
         layout.addView(loginButton)
@@ -84,6 +87,7 @@ class AdminActivity : Activity() {
                     REQUEST_GOOGLE_SIGN_IN
                 )
             }
+
         } catch (e: Exception) {
             showMessage("خطأ في Google: ${e.message}")
         }
@@ -131,7 +135,8 @@ class AdminActivity : Activity() {
 
                     val user = auth.currentUser
 
-                    if (user?.email == ADMIN_EMAIL &&
+                    if (
+                        user?.email == ADMIN_EMAIL &&
                         user.isEmailVerified
                     ) {
                         showAdminScreen()
@@ -161,14 +166,15 @@ class AdminActivity : Activity() {
 
         root.addView(makeText("NOVA ADMIN", 28f))
         root.addView(makeText(ADMIN_EMAIL, 14f))
-
-        val title = makeText("إدارة رموز الدخول", 21f)
-        root.addView(title)
+        root.addView(makeText("إدارة رموز الدخول", 21f))
 
         val addButton = Button(this).apply {
             text = "إنشاء رمز دخول جديد"
-            setOnClickListener { createAccessCode() }
+            setOnClickListener {
+                createAccessCode()
+            }
         }
+
         root.addView(addButton)
 
         val scroll = ScrollView(this)
@@ -190,6 +196,7 @@ class AdminActivity : Activity() {
 
         val logoutButton = Button(this).apply {
             text = "تسجيل الخروج"
+
             setOnClickListener {
                 codesListener?.remove()
                 auth.signOut()
@@ -206,6 +213,7 @@ class AdminActivity : Activity() {
         }
 
         root.addView(logoutButton)
+
         setContentView(root)
 
         loadAccessCodes()
@@ -221,32 +229,66 @@ class AdminActivity : Activity() {
         return "NOVA-$value"
     }
 
+    // إنشاء رمز مع اسم الشخص
     private fun createAccessCode() {
-        val code = generateAccessCode()
 
-        val data = hashMapOf(
-            "code" to code,
-            "active" to true,
-            "createdAt" to FieldValue.serverTimestamp()
-        )
+        val nameInput = EditText(this).apply {
+            hint = "اكتب اسم الشخص"
+            setSingleLine(true)
+            textSize = 16f
+        }
 
-        db.collection("access_codes")
-            .document(code)
-            .set(data)
-            .addOnSuccessListener {
-                showMessage("تم إنشاء الرمز: $code")
+        AlertDialog.Builder(this)
+            .setTitle("إنشاء رمز دخول")
+            .setMessage("اكتب اسم صاحب الرمز")
+            .setView(nameInput)
+            .setPositiveButton("إنشاء") { _, _ ->
+
+                val personName =
+                    nameInput.text.toString().trim()
+
+                if (personName.isBlank()) {
+                    showMessage("اكتب اسم الشخص أولاً")
+                    return@setPositiveButton
+                }
+
+                val code = generateAccessCode()
+
+                val data = hashMapOf(
+                    "code" to code,
+                    "personName" to personName,
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+
+                db.collection("access_codes")
+                    .document(code)
+                    .set(data)
+                    .addOnSuccessListener {
+                        showMessage(
+                            "تم إنشاء رمز $personName"
+                        )
+                    }
+                    .addOnFailureListener {
+                        showMessage(
+                            "فشل إنشاء الرمز: ${it.message}"
+                        )
+                    }
             }
-            .addOnFailureListener {
-                showMessage("فشل إنشاء الرمز: ${it.message}")
-            }
+            .setNegativeButton("إلغاء", null)
+            .show()
     }
 
+    // تحميل الرموز من Firestore
     private fun loadAccessCodes() {
+
         codesListener = db.collection("access_codes")
             .addSnapshotListener { snapshot, error ->
 
                 if (error != null) {
-                    showMessage("خطأ تحميل الرموز: ${error.message}")
+                    showMessage(
+                        "خطأ تحميل الرموز: ${error.message}"
+                    )
                     return@addSnapshotListener
                 }
 
@@ -254,14 +296,22 @@ class AdminActivity : Activity() {
 
                 if (snapshot == null || snapshot.isEmpty) {
                     codesContainer.addView(
-                        makeText("لا توجد رموز دخول حالياً", 16f)
+                        makeText(
+                            "لا توجد رموز دخول حالياً",
+                            16f
+                        )
                     )
                     return@addSnapshotListener
                 }
 
                 for (document in snapshot.documents) {
+
                     val code = document.getString("code")
                         ?: document.id
+
+                    val personName =
+                        document.getString("personName")
+                            ?: "بدون اسم"
 
                     val active =
                         document.getBoolean("active") == true
@@ -269,35 +319,51 @@ class AdminActivity : Activity() {
                     addCodeRow(
                         document.id,
                         code,
-                        active
+                        active,
+                        personName
                     )
                 }
             }
     }
 
+    // عرض بطاقة الرمز
     private fun addCodeRow(
         documentId: String,
         code: String,
-        active: Boolean
+        active: Boolean,
+        personName: String
     ) {
+
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(10, 15, 10, 15)
         }
 
-        val codeText = makeText(code, 17f)
-        row.addView(codeText)
+        row.addView(
+            makeText(personName, 19f)
+        )
+
+        row.addView(
+            makeText(code, 17f)
+        )
 
         val status = makeText(
-            if (active) "الحالة: مفعّل" else "الحالة: معطّل",
+            if (active) "الحالة: مفعّل"
+            else "الحالة: معطّل",
             14f
         )
+
         row.addView(status)
 
         val toggleButton = Button(this).apply {
-            text = if (active) "تعطيل الرمز" else "تفعيل الرمز"
+            text = if (active) {
+                "تعطيل الرمز"
+            } else {
+                "تفعيل الرمز"
+            }
 
             setOnClickListener {
+
                 db.collection("access_codes")
                     .document(documentId)
                     .update("active", !active)
@@ -311,10 +377,14 @@ class AdminActivity : Activity() {
             text = "حذف الرمز"
 
             setOnClickListener {
+
                 AlertDialog.Builder(this@AdminActivity)
                     .setTitle("حذف الرمز")
-                    .setMessage("هل تريد حذف هذا الرمز؟")
+                    .setMessage(
+                        "هل تريد حذف رمز $personName؟"
+                    )
                     .setPositiveButton("حذف") { _, _ ->
+
                         db.collection("access_codes")
                             .document(documentId)
                             .delete()
@@ -338,6 +408,7 @@ class AdminActivity : Activity() {
         }
 
         codesContainer.addView(row)
+
         codesContainer.addView(
             divider,
             LinearLayout.LayoutParams(
