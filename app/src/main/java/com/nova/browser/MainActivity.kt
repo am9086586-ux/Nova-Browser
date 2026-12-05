@@ -30,6 +30,7 @@ class MainActivity : Activity() {
 
     private val tabs = mutableListOf<BrowserTab>()
     private val history = mutableListOf<Pair<String, String>>()
+
     private var currentTab: BrowserTab? = null
     private var nextId = 1
 
@@ -38,7 +39,6 @@ class MainActivity : Activity() {
     private lateinit var address: EditText
     private lateinit var browserArea: FrameLayout
     private lateinit var tabCounter: TextView
-    private lateinit var tabViews: LinearLayout
 
     private val purple = Color.rgb(166, 65, 255)
     private val backgroundColor = Color.rgb(7, 5, 14)
@@ -50,8 +50,9 @@ class MainActivity : Activity() {
         addTab()
     }
 
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int): Int {
+        return (value * resources.displayMetrics.density).toInt()
+    }
 
     private fun rounded(
         color: Int,
@@ -94,11 +95,21 @@ class MainActivity : Activity() {
             background = rounded(panelColor)
             isClickable = true
             isFocusable = true
+
             setOnClickListener {
-                animate().scaleX(0.94f).scaleY(0.94f)
-                    .setDuration(80).withEndAction {
-                        animate().scaleX(1f).scaleY(1f).setDuration(100).start()
-                    }.start()
+                animate()
+                    .scaleX(0.94f)
+                    .scaleY(0.94f)
+                    .setDuration(80)
+                    .withEndAction {
+                        animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setDuration(100)
+                            .start()
+                    }
+                    .start()
+
                 onClick()
             }
         }
@@ -112,6 +123,7 @@ class MainActivity : Activity() {
         }
 
         // Header
+
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -119,44 +131,68 @@ class MainActivity : Activity() {
         }
 
         val logo = makeText("Ⓝ", 31f, purple, true)
-        header.addView(logo, LinearLayout.LayoutParams(dp(48), dp(48)))
+
+        header.addView(
+            logo,
+            LinearLayout.LayoutParams(dp(48), dp(48))
+        )
 
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
 
-        brand.addView(makeText("NOVA BROWSER", 18f, Color.WHITE, true))
-        brand.addView(makeText("متصفح سريع وآمن", 11f, purple))
+        brand.addView(
+            makeText("NOVA BROWSER", 18f, Color.WHITE, true)
+        )
+
+        brand.addView(
+            makeText("متصفح سريع وآمن", 11f, purple)
+        )
 
         header.addView(
             brand,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f
+            )
         )
 
         val appsButton = makeButton("▦") {
             showApps()
         }
-        header.addView(appsButton, LinearLayout.LayoutParams(dp(48), dp(46)))
 
-        // Tabs bar
+        header.addView(
+            appsButton,
+            LinearLayout.LayoutParams(dp(48), dp(46))
+        )
+
+        // Tabs
+
         val tabsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(5), dp(8), dp(5))
         }
 
-        val addTabButton = makeButton("+") { addTab() }
-        tabsRow.addView(addTabButton, LinearLayout.LayoutParams(dp(48), dp(44)))
+        val addTabButton = makeButton("+") {
+            addTab()
+        }
+
+        tabsRow.addView(
+            addTabButton,
+            LinearLayout.LayoutParams(dp(48), dp(44))
+        )
+
+        tabBar = tabsRow
 
         val tabScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(tabsRow)
         }
 
-        tabBar = tabsRow
-        tabViews = tabsRow
+        // Search
 
-        // Address bar
         val searchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -166,7 +202,9 @@ class MainActivity : Activity() {
         val infoButton = makeButton("ⓘ") {
             AlertDialog.Builder(this@MainActivity)
                 .setTitle("NOVA BROWSER")
-                .setMessage("متصفح NOVA يعمل بمحرك Android WebView.")
+                .setMessage(
+                    "متصفح NOVA يعمل بمحرك Android WebView."
+                )
                 .setPositiveButton("حسناً", null)
                 .show()
         }
@@ -176,54 +214,96 @@ class MainActivity : Activity() {
             textSize = 14f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
-            singleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+
+            inputType =
+                InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_URI
+
             imeOptions = EditorInfo.IME_ACTION_GO
             setPadding(dp(12), 0, dp(12), 0)
-            background = rounded(Color.rgb(15, 11, 24), purple, 22, 2)
+
+            background = rounded(
+                Color.rgb(15, 11, 24),
+                purple,
+                22,
+                2
+            )
 
             setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_GO ||
+                if (
+                    actionId == EditorInfo.IME_ACTION_GO ||
                     actionId == EditorInfo.IME_ACTION_DONE
                 ) {
                     openAddress()
                     true
-                } else false
+                } else {
+                    false
+                }
             }
         }
 
-        val searchButton = makeButton("⌕") { openAddress() }
+        val searchButton = makeButton("⌕") {
+            openAddress()
+        }
 
-        searchRow.addView(infoButton, LinearLayout.LayoutParams(dp(45), dp(48)))
+        searchRow.addView(
+            infoButton,
+            LinearLayout.LayoutParams(dp(45), dp(48))
+        )
+
         searchRow.addView(
             address,
             LinearLayout.LayoutParams(0, dp(48), 1f).apply {
                 setMargins(dp(7), 0, dp(7), 0)
             }
         )
-        searchRow.addView(searchButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+
+        searchRow.addView(
+            searchButton,
+            LinearLayout.LayoutParams(dp(48), dp(48))
+        )
 
         // Browser area
+
         browserArea = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
         }
 
         // Bottom navigation
+
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = rounded(Color.rgb(13, 9, 22), purple, 30, 2)
+            background = rounded(
+                Color.rgb(13, 9, 22),
+                purple,
+                30,
+                2
+            )
             setPadding(dp(5), dp(5), dp(5), dp(5))
         }
 
         val menuButton = makeButton("⋮") {
-            showMenu(it)
+            showMenu(root)
         }
 
         tabCounter = makeText("1", 15f, purple, true)
-        tabCounter.background = rounded(panelColor, purple, 20, 1)
-        tabCounter.setPadding(dp(12), dp(10), dp(12), dp(10))
-        tabCounter.setOnClickListener { showTabs() }
+
+        tabCounter.background = rounded(
+            panelColor,
+            purple,
+            20,
+            1
+        )
+
+        tabCounter.setPadding(
+            dp(12), dp(10), dp(12), dp(10)
+        )
+
+        tabCounter.setOnClickListener {
+            showTabs()
+        }
 
         val homeButton = makeButton("⌂") {
             loadHomePage()
@@ -252,9 +332,9 @@ class MainActivity : Activity() {
             backButton,
             forwardButton,
             refreshButton
-        ).forEach {
+        ).forEach { button ->
             bottom.addView(
-                it,
+                button,
                 LinearLayout.LayoutParams(0, dp(48), 1f).apply {
                     setMargins(dp(2), 0, dp(2), 0)
                 }
@@ -295,6 +375,8 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    // Add tab
+
     private fun addTab() {
         val id = nextId++
         val webView = WebView(this)
@@ -311,16 +393,30 @@ class MainActivity : Activity() {
         tabs.add(tab)
 
         webView.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView?, url: String?) {
-                if (view != currentTab?.webView || url == null) return
+
+            override fun onPageFinished(
+                view: WebView?,
+                url: String?
+            ) {
+                if (
+                    view == null ||
+                    view != currentTab?.webView ||
+                    url == null
+                ) {
+                    return
+                }
 
                 if (!url.startsWith("https://nova.local")) {
                     address.setText(url)
-                    val pageTitle = view.title?.takeIf { it.isNotBlank() }
-                        ?: Uri.parse(url).host
-                        ?: "موقع"
+
+                    val pageTitle =
+                        view.title?.takeIf { it.isNotBlank() }
+                            ?: Uri.parse(url).host
+                            ?: "موقع"
+
                     tab.title = pageTitle
                     addToHistory(pageTitle, url)
+
                 } else {
                     address.setText("")
                     tab.title = "الرئيسية"
@@ -331,9 +427,16 @@ class MainActivity : Activity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
-            override fun onReceivedTitle(view: WebView?, title: String?) {
-                if (title != null && title.isNotBlank()) {
-                    tab.title = title
+
+            override fun onReceivedTitle(
+                view: WebView?,
+                title: String?
+            ) {
+                val safeTitle =
+                    title?.takeIf { it.isNotBlank() }
+
+                if (safeTitle != null) {
+                    tab.title = safeTitle
                     updateTabLabel(tab)
                 }
             }
@@ -346,21 +449,42 @@ class MainActivity : Activity() {
         enableSwipe(webView)
     }
 
+    // Create tab button
+
     private fun addTabView(tab: BrowserTab) {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = rounded(panelColor, purple, 22, 1)
             setPadding(dp(7), 0, dp(7), 0)
+            tag = tab.id
         }
 
-        val title = makeText("🌐 الرئيسية", 12f, Color.WHITE, true)
-        title.maxLines = 1
-        title.setOnClickListener { selectTab(tab) }
+        val title = makeText(
+            "🌐 الرئيسية",
+            12f,
+            Color.WHITE,
+            true
+        )
 
-        val close = makeText("×", 20f, purple, true)
+        title.maxLines = 1
+
+        title.setOnClickListener {
+            selectTab(tab)
+        }
+
+        val close = makeText(
+            "×",
+            20f,
+            purple,
+            true
+        )
+
         close.setPadding(dp(5), 0, dp(5), 0)
-        close.setOnClickListener { closeTab(tab) }
+
+        close.setOnClickListener {
+            closeTab(tab)
+        }
 
         container.addView(title)
         container.addView(close)
@@ -374,22 +498,28 @@ class MainActivity : Activity() {
                 setMargins(dp(4), 0, dp(4), 0)
             }
         )
-
-        container.tag = tab.id
     }
 
     private fun updateTabLabel(tab: BrowserTab) {
-        val container = tabBar.findViewWithTag<View>(tab.id) as? LinearLayout
+        val container =
+            tabBar.findViewWithTag<View>(tab.id) as? LinearLayout
+                ?: return
+
+        val title = container.getChildAt(0) as? TextView
             ?: return
-        val title = container.getChildAt(0) as? TextView ?: return
+
         title.text = "🌐 " + tab.title.take(13)
     }
+
+    // Select tab
 
     private fun selectTab(tab: BrowserTab) {
         currentTab = tab
         browserArea.removeAllViews()
 
-        (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
+        (tab.webView.parent as? ViewGroup)?.removeView(
+            tab.webView
+        )
 
         browserArea.addView(
             tab.webView,
@@ -400,16 +530,25 @@ class MainActivity : Activity() {
         )
 
         address.setText(
-            if (tab.webView.url?.startsWith("https://nova.local") == true) ""
-            else tab.webView.url ?: ""
+            if (tab.webView.url?.startsWith("https://nova.local") == true) {
+                ""
+            } else {
+                tab.webView.url ?: ""
+            }
         )
 
         updateCounter()
     }
 
+    // Close tab
+
     private fun closeTab(tab: BrowserTab) {
         if (tabs.size <= 1) {
-            Toast.makeText(this, "يجب إبقاء تبويب واحد على الأقل", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                "يجب إبقاء تبويب واحد على الأقل",
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
 
@@ -417,15 +556,21 @@ class MainActivity : Activity() {
         val wasCurrent = currentTab == tab
 
         browserArea.removeView(tab.webView)
-        val tabView = tabBar.findViewWithTag<View>(tab.id)
-        if (tabView != null) tabBar.removeView(tabView)
+
+        val tabView =
+            tabBar.findViewWithTag<View>(tab.id)
+
+        if (tabView != null) {
+            tabBar.removeView(tabView)
+        }
 
         tab.webView.stopLoading()
         tab.webView.destroy()
         tabs.remove(tab)
 
         if (wasCurrent) {
-            selectTab(tabs[(index - 1).coerceAtLeast(0)])
+            val newIndex = (index - 1).coerceAtLeast(0)
+            selectTab(tabs[newIndex])
         }
 
         updateCounter()
@@ -437,13 +582,22 @@ class MainActivity : Activity() {
         }
     }
 
+    // Search and open address
+
     private fun openAddress() {
-        var text = address.text.toString().trim()
+        val text = address.text.toString().trim()
+
         if (text.isEmpty()) return
 
-        val url = if (text.startsWith("https://") || text.startsWith("http://")) {
+        val url = if (
+            text.startsWith("https://") ||
+            text.startsWith("http://")
+        ) {
             text
-        } else if (text.contains(".") && !text.contains(" ")) {
+        } else if (
+            text.contains(".") &&
+            !text.contains(" ")
+        ) {
             "https://$text"
         } else {
             "https://www.google.com/search?q=${Uri.encode(text)}"
@@ -451,6 +605,8 @@ class MainActivity : Activity() {
 
         currentTab?.webView?.loadUrl(url)
     }
+
+    // Home page
 
     private fun loadHomePage() {
         val html = """
@@ -462,47 +618,98 @@ class MainActivity : Activity() {
             <style>
                 * { box-sizing: border-box; }
                 body {
-                    margin: 0; padding: 25px 17px;
-                    background: radial-gradient(ellipse at top, #281044 0%, #10091c 40%, #05040a 100%);
-                    color: white; font-family: sans-serif; text-align: center;
+                    margin: 0;
+                    padding: 25px 17px;
+                    background: radial-gradient(
+                        ellipse at top,
+                        #281044 0%,
+                        #10091c 40%,
+                        #05040a 100%
+                    );
+                    color: white;
+                    font-family: sans-serif;
+                    text-align: center;
                 }
                 .logo {
-                    margin: 35px auto 12px; width: 105px; height: 105px;
-                    border: 3px solid #a941ff; border-radius: 50%;
-                    display: flex; align-items: center; justify-content: center;
-                    font-size: 65px; font-weight: bold; color: #d6a0ff;
-                    box-shadow: 0 0 20px #a941ff, inset 0 0 20px #7520b8;
+                    margin: 35px auto 12px;
+                    width: 105px;
+                    height: 105px;
+                    border: 3px solid #a941ff;
+                    border-radius: 50%;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 65px;
+                    font-weight: bold;
+                    color: #d6a0ff;
+                    box-shadow: 0 0 20px #a941ff,
+                    inset 0 0 20px #7520b8;
                 }
-                h1 { font-size: 25px; margin: 12px 0 5px; }
-                .sub { color: #c99aff; font-size: 14px; }
+                h1 {
+                    font-size: 25px;
+                    margin: 12px 0 5px;
+                }
+                .sub {
+                    color: #c99aff;
+                    font-size: 14px;
+                }
                 .search {
-                    margin: 32px 0 25px; padding: 20px 15px;
-                    border: 1px solid #a941ff; border-radius: 22px;
+                    margin: 32px 0 25px;
+                    padding: 20px 15px;
+                    border: 1px solid #a941ff;
+                    border-radius: 22px;
                     background: rgba(25,14,40,.8);
                     box-shadow: 0 0 15px rgba(169,65,255,.35);
                 }
-                .google { font-size: 28px; font-weight: bold; }
+                .google {
+                    font-size: 28px;
+                    font-weight: bold;
+                }
                 .google span:nth-child(1) {color:#4285F4}
                 .google span:nth-child(2) {color:#EA4335}
                 .google span:nth-child(3) {color:#FBBC05}
                 .google span:nth-child(4) {color:#4285F4}
                 .google span:nth-child(5) {color:#34A853}
                 .google span:nth-child(6) {color:#EA4335}
-                .hint { color: #d7c4e8; font-size: 13px; line-height: 1.8; }
-                h3 { text-align: right; margin: 30px 0 14px; }
-                .sites { display: flex; justify-content: space-between; gap: 8px; }
+                .hint {
+                    color: #d7c4e8;
+                    font-size: 13px;
+                    line-height: 1.8;
+                }
+                h3 {
+                    text-align: right;
+                    margin: 30px 0 14px;
+                }
+                .sites {
+                    display: flex;
+                    justify-content: space-between;
+                    gap: 8px;
+                }
                 .site {
-                    text-decoration: none; color: white; flex: 1;
-                    background: #100b19; border: 1px solid #8d35d0;
-                    border-radius: 15px; padding: 13px 2px;
+                    text-decoration: none;
+                    color: white;
+                    flex: 1;
+                    background: #100b19;
+                    border: 1px solid #8d35d0;
+                    border-radius: 15px;
+                    padding: 13px 2px;
                     box-shadow: 0 0 10px rgba(169,65,255,.2);
                     font-size: 12px;
                 }
-                .ico { display: block; font-size: 25px; margin-bottom: 8px; }
+                .ico {
+                    display: block;
+                    font-size: 25px;
+                    margin-bottom: 8px;
+                }
                 .extra {
-                    display: block; margin-top: 13px; padding: 15px;
-                    border: 1px solid #8d35d0; border-radius: 15px;
-                    color: white; text-decoration: none; background: #100b19;
+                    display: block;
+                    margin-top: 13px;
+                    padding: 15px;
+                    border: 1px solid #8d35d0;
+                    border-radius: 15px;
+                    color: white;
+                    text-decoration: none;
+                    background: #100b19;
                 }
             </style>
             </head>
@@ -515,21 +722,34 @@ class MainActivity : Activity() {
                     <div class="google">
                         <span>G</span><span>o</span><span>o</span><span>g</span><span>l</span><span>e</span>
                     </div>
-                    <h3 style="text-align:center">ابدأ من شريط العنوان</h3>
+                    <h3 style="text-align:center">
+                        ابدأ من شريط العنوان
+                    </h3>
                     <div class="hint">
                         اكتب كلمة للبحث في Google أو أدخل عنوان موقع لفتحه مباشرة
                     </div>
                 </div>
 
                 <h3>وصول سريع ⚡</h3>
+
                 <div class="sites">
-                    <a class="site" href="https://www.facebook.com"><span class="ico">📘</span>Facebook</a>
-                    <a class="site" href="https://x.com"><span class="ico">𝕏</span>X</a>
-                    <a class="site" href="https://www.youtube.com"><span class="ico">▶️</span>YouTube</a>
-                    <a class="site" href="https://www.google.com"><span class="ico">🔎</span>Google</a>
+                    <a class="site" href="https://www.facebook.com">
+                        <span class="ico">📘</span>Facebook
+                    </a>
+                    <a class="site" href="https://x.com">
+                        <span class="ico">𝕏</span>X
+                    </a>
+                    <a class="site" href="https://www.youtube.com">
+                        <span class="ico">▶️</span>YouTube
+                    </a>
+                    <a class="site" href="https://www.google.com">
+                        <span class="ico">🔎</span>Google
+                    </a>
                 </div>
 
-                <a class="extra" href="https://fcms.cbl.gov.ly/">🛡️ زيارة رابط الاختبار المؤقت</a>
+                <a class="extra" href="https://fcms.cbl.gov.ly/">
+                    🛡️ زيارة رابط الاختبار المؤقت
+                </a>
             </body>
             </html>
         """.trimIndent()
@@ -543,11 +763,22 @@ class MainActivity : Activity() {
         )
     }
 
+    // History
+
     private fun addToHistory(title: String, url: String) {
-        if (url.isBlank() || url.startsWith("https://nova.local")) return
+        if (
+            url.isBlank() ||
+            url.startsWith("https://nova.local")
+        ) {
+            return
+        }
+
         if (history.lastOrNull()?.second != url) {
             history.add(title to url)
-            if (history.size > 100) history.removeAt(0)
+
+            if (history.size > 100) {
+                history.removeAt(0)
+            }
         }
     }
 
@@ -561,20 +792,33 @@ class MainActivity : Activity() {
             return
         }
 
-        val entries = history.asReversed().map { "${it.first}\n${it.second}" }.toTypedArray()
+        val reversedHistory = history.asReversed()
+
+        val entries = reversedHistory.map {
+            "${it.first}\n${it.second}"
+        }.toTypedArray()
 
         AlertDialog.Builder(this)
             .setTitle("مكتبة الأخيرة")
             .setItems(entries) { _, which ->
-                currentTab?.webView?.loadUrl(history.asReversed()[which].second)
+                currentTab?.webView?.loadUrl(
+                    reversedHistory[which].second
+                )
             }
             .setNeutralButton("مسح السجل") { _, _ ->
                 history.clear()
-                Toast.makeText(this, "تم مسح سجل هذه الجلسة", Toast.LENGTH_SHORT).show()
+
+                Toast.makeText(
+                    this,
+                    "تم مسح سجل هذه الجلسة",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
             .setNegativeButton("إغلاق", null)
             .show()
     }
+
+    // Apps
 
     private fun showApps() {
         val sites = arrayOf(
@@ -583,6 +827,7 @@ class MainActivity : Activity() {
             "X",
             "Facebook"
         )
+
         val urls = arrayOf(
             "https://www.google.com",
             "https://www.youtube.com",
@@ -599,30 +844,51 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // Menu
+
     private fun showMenu(anchor: View) {
         val popup = PopupMenu(this, anchor)
+
         popup.menu.add("مكتبة الأخيرة")
         popup.menu.add("الصفحة الرئيسية")
         popup.menu.add("تبويب جديد")
         popup.menu.add("إغلاق التبويب الحالي")
         popup.menu.add("زيارة رابط الاختبار المؤقت")
 
-        popup.setOnMenuItemClickListener {
-            when (it.title.toString()) {
+        popup.setOnMenuItemClickListener { item ->
+            when (item.title.toString()) {
                 "مكتبة الأخيرة" -> showHistory()
+
                 "الصفحة الرئيسية" -> loadHomePage()
+
                 "تبويب جديد" -> addTab()
-                "إغلاق التبويب الحالي" -> currentTab?.let { tab -> closeTab(tab) }
-                "زيارة رابط الاختبار المؤقت" ->
-                    currentTab?.webView?.loadUrl("https://fcms.cbl.gov.ly/")
+
+                "إغلاق التبويب الحالي" -> {
+                    currentTab?.let { tab ->
+                        closeTab(tab)
+                    }
+                }
+
+                "زيارة رابط الاختبار المؤقت" -> {
+                    currentTab?.webView?.loadUrl(
+                        "https://fcms.cbl.gov.ly/"
+                    )
+                }
             }
+
             true
         }
+
         popup.show()
     }
 
+    // Tabs list
+
     private fun showTabs() {
-        val names = tabs.map { "تبويب ${it.id} - ${it.title}" }.toTypedArray()
+        val names = tabs.map {
+            "تبويب ${it.id} - ${it.title}"
+        }.toTypedArray()
+
         AlertDialog.Builder(this)
             .setTitle("التبويبات المفتوحة (${tabs.size})")
             .setItems(names) { _, which ->
@@ -632,12 +898,16 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // Swipe navigation
+
     private fun enableSwipe(webView: WebView) {
         var startX = 0f
         var startY = 0f
 
         webView.setOnTouchListener { _, event ->
+
             when (event.action) {
+
                 MotionEvent.ACTION_DOWN -> {
                     startX = event.x
                     startY = event.y
@@ -647,15 +917,26 @@ class MainActivity : Activity() {
                     val dx = event.x - startX
                     val dy = event.y - startY
 
-                    if (abs(dx) > dp(110) && abs(dx) > abs(dy) * 1.5f) {
-                        if (dx > 0 && webView.canGoBack()) {
+                    if (
+                        abs(dx) > dp(110) &&
+                        abs(dx) > abs(dy) * 1.5f
+                    ) {
+                        if (
+                            dx > 0 &&
+                            webView.canGoBack()
+                        ) {
                             webView.goBack()
-                        } else if (dx < 0 && webView.canGoForward()) {
+
+                        } else if (
+                            dx < 0 &&
+                            webView.canGoForward()
+                        ) {
                             webView.goForward()
                         }
                     }
                 }
             }
+
             false
         }
     }
@@ -665,6 +946,7 @@ class MainActivity : Activity() {
             it.webView.stopLoading()
             it.webView.destroy()
         }
+
         tabs.clear()
         super.onDestroy()
     }
@@ -672,6 +954,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
         val webView = currentTab?.webView
+
         if (webView != null && webView.canGoBack()) {
             webView.goBack()
         } else {
