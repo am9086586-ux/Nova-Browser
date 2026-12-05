@@ -28,6 +28,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.FieldValue
 
+import org.json.JSONArray
+import org.json.JSONObject
+
 class MainActivity : Activity() {
 
     private data class BrowserTab(
@@ -41,6 +44,7 @@ class MainActivity : Activity() {
 
     private var currentTab: BrowserTab? = null
     private var nextId = 1
+    private var restoringTabs = false
 
     private lateinit var root: LinearLayout
     private lateinit var tabBar: LinearLayout
@@ -56,6 +60,14 @@ class MainActivity : Activity() {
     private val accessPrefs by lazy {
         getSharedPreferences("nova_access", MODE_PRIVATE)
     }
+
+    // حفظ التبويبات
+    private val tabsPrefs by lazy {
+        getSharedPreferences("nova_browser_tabs", MODE_PRIVATE)
+    }
+
+    private val TABS_KEY = "saved_tabs"
+    private val CURRENT_TAB_KEY = "current_tab"
 
     // Firebase
     private val firebaseAuth by lazy {
@@ -379,7 +391,6 @@ class MainActivity : Activity() {
 
                     if (success) {
 
-                        // حفظ الرمز بعد نجاح التحقق فقط
                         accessPrefs.edit()
                             .putString("access_code", code)
                             .apply()
@@ -466,7 +477,6 @@ class MainActivity : Activity() {
                             Toast.LENGTH_LONG
                         ).show()
 
-                        // تسجيل الجهاز ووقت الدخول
                         recordDeviceLogin(code, personName)
 
                         result(true, "تم التحقق")
@@ -524,15 +534,12 @@ class MainActivity : Activity() {
                             document.getString("personName")
                                 ?: "ضيف NOVA"
 
-                        // تحديث آخر دخول للجهاز
                         recordDeviceLogin(code, personName)
 
-                        // الرمز لا يزال صالحاً
                         openBrowser()
 
                     } else {
 
-                        // الرمز محذوف أو معطل
                         accessPrefs.edit()
                             .remove("access_code")
                             .apply()
@@ -547,8 +554,6 @@ class MainActivity : Activity() {
                     }
                 }
                 .addOnFailureListener {
-
-                    // لا نمسح الرمز عند فشل الاتصال
                     showSavedCodeRetryScreen(code)
                 }
         }
@@ -646,7 +651,116 @@ class MainActivity : Activity() {
 
     private fun openBrowser() {
         buildInterface()
-        addTab()
+        restoreTabs()
+    }
+
+    // =====================================================
+    // SAVE AND RESTORE TABS
+    // =====================================================
+
+    private fun saveTabs() {
+
+        if (restoringTabs) return
+
+        try {
+            val array = JSONArray()
+
+            tabs.forEach { tab ->
+
+                val url = tab.webView.url ?: ""
+
+                val item = JSONObject().apply {
+                    put("url", if (url.startsWith("https://nova.local")) "" else url)
+                    put("title", tab.title)
+                }
+
+                array.put(item)
+            }
+
+            val selectedIndex = tabs.indexOf(currentTab)
+                .coerceAtLeast(0)
+
+            tabsPrefs.edit()
+                .putString(TABS_KEY, array.toString())
+                .putInt(CURRENT_TAB_KEY, selectedIndex)
+                .apply()
+
+        } catch (error: Exception) {
+            Log.e("NOVA_TABS", "Failed to save tabs", error)
+        }
+    }
+
+    private fun restoreTabs() {
+
+        val saved = tabsPrefs.getString(TABS_KEY, null)
+
+        if (saved.isNullOrBlank()) {
+            addTab()
+            return
+        }
+
+        restoringTabs = true
+
+        try {
+            val array = JSONArray(saved)
+
+            if (array.length() == 0) {
+                restoringTabs = false
+                addTab()
+                return
+            }
+
+            for (i in 0 until array.length()) {
+
+                val item = array.optJSONObject(i) ?: continue
+
+                val url = item.optString("url", "")
+                val title = item.optString("title", "صفحة جديدة")
+
+                createTab(
+                    initialUrl = url,
+                    initialTitle = title,
+                    selectAfterCreate = false
+                )
+            }
+
+            if (tabs.isEmpty()) {
+                restoringTabs = false
+                addTab()
+                return
+            }
+
+            val savedIndex = tabsPrefs.getInt(CURRENT_TAB_KEY, 0)
+            val selectedIndex = savedIndex.coerceIn(0, tabs.lastIndex)
+
+            restoringTabs = false
+            selectTab(tabs[selectedIndex])
+
+            Toast.makeText(
+                this,
+                "تم استرجاع ${tabs.size} تبويب",
+                Toast.LENGTH_SHORT
+            ).show()
+
+            saveTabs()
+
+        } catch (error: Exception) {
+
+            Log.e("NOVA_TABS", "Failed to restore tabs", error)
+
+            restoringTabs = false
+
+            tabs.forEach {
+                it.webView.stopLoading()
+                it.webView.destroy()
+            }
+
+            tabs.clear()
+            tabBar.removeAllViews()
+            browserArea.removeAllViews()
+
+            addTab()
+        }
     }
 
     // =====================================================
@@ -660,8 +774,6 @@ class MainActivity : Activity() {
             setBackgroundColor(backgroundColor)
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
-
-        // Header
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -718,8 +830,6 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(dp(48), dp(46))
         )
 
-        // Tabs
-
         val tabsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -741,8 +851,6 @@ class MainActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             addView(tabsRow)
         }
-
-        // Search
 
         val searchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -815,13 +923,9 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(dp(48), dp(48))
         )
 
-        // Browser area
-
         browserArea = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
         }
-
-        // Bottom navigation
 
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -931,6 +1035,18 @@ class MainActivity : Activity() {
     // =====================================================
 
     private fun addTab() {
+        createTab(
+            initialUrl = "",
+            initialTitle = "صفحة جديدة",
+            selectAfterCreate = true
+        )
+    }
+
+    private fun createTab(
+        initialUrl: String,
+        initialTitle: String,
+        selectAfterCreate: Boolean
+    ) {
 
         val id = nextId++
         val webView = WebView(this)
@@ -943,7 +1059,12 @@ class MainActivity : Activity() {
         webView.settings.builtInZoomControls = true
         webView.settings.displayZoomControls = false
 
-        val tab = BrowserTab(id, webView)
+        val tab = BrowserTab(
+            id = id,
+            webView = webView,
+            title = initialTitle
+        )
+
         tabs.add(tab)
 
         webView.webViewClient = object : WebViewClient() {
@@ -952,31 +1073,36 @@ class MainActivity : Activity() {
                 view: WebView?,
                 url: String?
             ) {
-                if (
-                    view == null ||
-                    view != currentTab?.webView ||
-                    url == null
-                ) {
-                    return
-                }
+                if (view == null || url == null) return
 
-                if (!url.startsWith("https://nova.local")) {
-                    address.setText(url)
+                if (view == currentTab?.webView) {
 
+                    if (!url.startsWith("https://nova.local")) {
+                        address.setText(url)
+
+                        val pageTitle =
+                            view.title?.takeIf { it.isNotBlank() }
+                                ?: Uri.parse(url).host
+                                ?: "موقع"
+
+                        tab.title = pageTitle
+                        addToHistory(pageTitle, url)
+
+                    } else {
+                        address.setText("")
+                        tab.title = "الرئيسية"
+                    }
+                } else {
                     val pageTitle =
                         view.title?.takeIf { it.isNotBlank() }
-                            ?: Uri.parse(url).host
-                            ?: "موقع"
 
-                    tab.title = pageTitle
-                    addToHistory(pageTitle, url)
-
-                } else {
-                    address.setText("")
-                    tab.title = "الرئيسية"
+                    if (pageTitle != null) {
+                        tab.title = pageTitle
+                    }
                 }
 
                 updateTabLabel(tab)
+                saveTabs()
             }
         }
 
@@ -992,15 +1118,29 @@ class MainActivity : Activity() {
                 if (safeTitle != null) {
                     tab.title = safeTitle
                     updateTabLabel(tab)
+                    saveTabs()
                 }
             }
         }
 
         addTabView(tab)
-        selectTab(tab)
-        loadHomePage()
+
+        if (selectAfterCreate) {
+            selectTab(tab)
+        }
+
+        if (initialUrl.isBlank()) {
+            loadHomePage(tab)
+        } else {
+            webView.loadUrl(initialUrl)
+        }
+
         updateCounter()
         enableSwipe(webView)
+
+        if (!restoringTabs) {
+            saveTabs()
+        }
     }
 
     private fun addTabView(tab: BrowserTab) {
@@ -1014,7 +1154,7 @@ class MainActivity : Activity() {
         }
 
         val title = makeText(
-            "🌐 الرئيسية",
+            "🌐 ${tab.title.take(13)}",
             12f,
             Color.WHITE,
             true
@@ -1091,6 +1231,7 @@ class MainActivity : Activity() {
         )
 
         updateCounter()
+        saveTabs()
     }
 
     private fun closeTab(tab: BrowserTab) {
@@ -1123,6 +1264,8 @@ class MainActivity : Activity() {
         if (wasCurrent) {
             val newIndex = (index - 1).coerceAtLeast(0)
             selectTab(tabs[newIndex])
+        } else {
+            saveTabs()
         }
 
         updateCounter()
@@ -1166,6 +1309,12 @@ class MainActivity : Activity() {
     // =====================================================
 
     private fun loadHomePage() {
+        currentTab?.let {
+            loadHomePage(it)
+        }
+    }
+
+    private fun loadHomePage(tab: BrowserTab) {
 
         val html = """
             <!DOCTYPE html>
@@ -1312,7 +1461,7 @@ class MainActivity : Activity() {
             </html>
         """.trimIndent()
 
-        currentTab?.webView?.loadDataWithBaseURL(
+        tab.webView.loadDataWithBaseURL(
             "https://nova.local/",
             html,
             "text/html",
@@ -1520,10 +1669,26 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
+    // SAVE WHEN APP GOES TO BACKGROUND
+    // =====================================================
+
+    override fun onPause() {
+        saveTabs()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        saveTabs()
+        super.onStop()
+    }
+
+    // =====================================================
     // CLEANUP
     // =====================================================
 
     override fun onDestroy() {
+
+        saveTabs()
 
         tabs.forEach {
             it.webView.stopLoading()
