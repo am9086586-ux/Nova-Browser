@@ -56,12 +56,10 @@ class MainActivity : Activity() {
     private val backgroundColor = Color.rgb(7, 5, 14)
     private val panelColor = Color.rgb(20, 15, 32)
 
-    // حفظ رمز NOVA محلياً
     private val accessPrefs by lazy {
         getSharedPreferences("nova_access", MODE_PRIVATE)
     }
 
-    // حفظ التبويبات
     private val tabsPrefs by lazy {
         getSharedPreferences("nova_browser_tabs", MODE_PRIVATE)
     }
@@ -69,7 +67,6 @@ class MainActivity : Activity() {
     private val TABS_KEY = "saved_tabs"
     private val CURRENT_TAB_KEY = "current_tab"
 
-    // Firebase
     private val firebaseAuth by lazy {
         FirebaseAuth.getInstance()
     }
@@ -670,7 +667,10 @@ class MainActivity : Activity() {
                 val url = tab.webView.url ?: ""
 
                 val item = JSONObject().apply {
-                    put("url", if (url.startsWith("https://nova.local")) "" else url)
+                    put(
+                        "url",
+                        if (url.startsWith("https://nova.local")) "" else url
+                    )
                     put("title", tab.title)
                 }
 
@@ -925,6 +925,7 @@ class MainActivity : Activity() {
 
         browserArea = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
+            clipChildren = true
         }
 
         val bottom = LinearLayout(this).apply {
@@ -1059,6 +1060,8 @@ class MainActivity : Activity() {
         webView.settings.builtInZoomControls = true
         webView.settings.displayZoomControls = false
 
+        webView.visibility = View.GONE
+
         val tab = BrowserTab(
             id = id,
             webView = webView,
@@ -1124,6 +1127,15 @@ class MainActivity : Activity() {
         }
 
         addTabView(tab)
+
+        // إضافة WebView مرة واحدة فقط
+        browserArea.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
 
         if (selectAfterCreate) {
             selectTab(tab)
@@ -1205,22 +1217,26 @@ class MainActivity : Activity() {
         title.text = "🌐 " + tab.title.take(13)
     }
 
+    // =====================================================
+    // FAST TAB SWITCHING
+    // =====================================================
+
     private fun selectTab(tab: BrowserTab) {
 
+        if (!tabs.contains(tab)) return
+
         currentTab = tab
-        browserArea.removeAllViews()
 
-        (tab.webView.parent as? ViewGroup)?.removeView(
-            tab.webView
-        )
+        tabs.forEach { item ->
 
-        browserArea.addView(
-            tab.webView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
+            if (item == tab) {
+                item.webView.visibility = View.VISIBLE
+                item.webView.onResume()
+            } else {
+                item.webView.visibility = View.GONE
+                item.webView.onPause()
+            }
+        }
 
         address.setText(
             if (tab.webView.url?.startsWith("https://nova.local") == true) {
@@ -1246,9 +1262,10 @@ class MainActivity : Activity() {
         }
 
         val index = tabs.indexOf(tab)
-        val wasCurrent = currentTab == tab
 
-        browserArea.removeView(tab.webView)
+        if (index == -1) return
+
+        val wasCurrent = currentTab == tab
 
         val tabView =
             tabBar.findViewWithTag<View>(tab.id)
@@ -1257,12 +1274,17 @@ class MainActivity : Activity() {
             tabBar.removeView(tabView)
         }
 
+        browserArea.removeView(tab.webView)
+
         tab.webView.stopLoading()
+        tab.webView.onPause()
         tab.webView.destroy()
+
         tabs.remove(tab)
 
         if (wasCurrent) {
-            val newIndex = (index - 1).coerceAtLeast(0)
+            currentTab = null
+            val newIndex = index.coerceAtMost(tabs.lastIndex)
             selectTab(tabs[newIndex])
         } else {
             saveTabs()
@@ -1674,7 +1696,18 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         saveTabs()
+
+        tabs.forEach {
+            it.webView.onPause()
+        }
+
         super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        currentTab?.webView?.onResume()
     }
 
     override fun onStop() {
@@ -1692,6 +1725,7 @@ class MainActivity : Activity() {
 
         tabs.forEach {
             it.webView.stopLoading()
+            it.webView.onPause()
             it.webView.destroy()
         }
 
