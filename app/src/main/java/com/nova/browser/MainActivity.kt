@@ -10,6 +10,8 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -33,6 +35,10 @@ import org.json.JSONObject
 
 class MainActivity : Activity() {
 
+    // =====================================================
+    // DATA
+    // =====================================================
+
     private data class BrowserTab(
         val id: Int,
         val webView: WebView,
@@ -51,6 +57,8 @@ class MainActivity : Activity() {
     private lateinit var address: EditText
     private lateinit var browserArea: FrameLayout
     private lateinit var tabCounter: TextView
+
+    private var automationButton: TextView? = null
 
     private val purple = Color.rgb(166, 65, 255)
     private val backgroundColor = Color.rgb(7, 5, 14)
@@ -74,6 +82,22 @@ class MainActivity : Activity() {
     private val firestore by lazy {
         FirebaseFirestore.getInstance()
     }
+
+    // =====================================================
+    // AUTOMATION DATA
+    // =====================================================
+
+    private val automationHandler = Handler(Looper.getMainLooper())
+
+    private val automationJobs = mutableMapOf<Int, Runnable>()
+    private val automationStages = mutableMapOf<Int, Int>()
+    private val automationStageAttempts = mutableMapOf<Int, Int>()
+
+    private val AUTOMATION_URL = "https://fcms.cbl.gov.ly/"
+    private val AUTOMATION_COMPANY = "علو الشواهق"
+
+    private val AUTOMATION_INTERVAL = 2000L
+    private val MAX_STAGE_ATTEMPTS = 25
 
     // =====================================================
     // APP START
@@ -119,10 +143,7 @@ class MainActivity : Activity() {
             textSize = size
             setTextColor(color)
             gravity = Gravity.CENTER
-
-            if (bold) {
-                setTypeface(null, Typeface.BOLD)
-            }
+            if (bold) setTypeface(null, Typeface.BOLD)
         }
     }
 
@@ -160,7 +181,7 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // NOVA ENTRY SCREEN
+    // ENTRY SCREEN
     // =====================================================
 
     private fun showEntryScreen() {
@@ -187,19 +208,12 @@ class MainActivity : Activity() {
 
             setOnClickListener {
                 startActivity(
-                    Intent(
-                        this@MainActivity,
-                        AdminActivity::class.java
-                    )
+                    Intent(this@MainActivity, AdminActivity::class.java)
                 )
             }
         }
 
-        val adminParams = FrameLayout.LayoutParams(
-            dp(42),
-            dp(42)
-        )
-
+        val adminParams = FrameLayout.LayoutParams(dp(42), dp(42))
         adminParams.gravity = Gravity.TOP or Gravity.END
         topRow.addView(hiddenAdminButton, adminParams)
 
@@ -251,11 +265,7 @@ class MainActivity : Activity() {
         )
 
         screen.addView(
-            makeText(
-                "مرحباً بك في تجربة NOVA",
-                14f,
-                Color.LTGRAY
-            ),
+            makeText("مرحباً بك في تجربة NOVA", 14f, Color.LTGRAY),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(45)
@@ -296,11 +306,7 @@ class MainActivity : Activity() {
         )
 
         screen.addView(
-            makeText(
-                "NOVA BROWSER • 1.0",
-                11f,
-                Color.rgb(130, 110, 150)
-            ),
+            makeText("NOVA BROWSER • 1.0", 11f, Color.rgb(130, 110, 150)),
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(35)
@@ -311,7 +317,7 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // GUEST CODE DIALOG
+    // GUEST CODE
     // =====================================================
 
     private fun showGuestCodeDialog() {
@@ -322,30 +328,16 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
             setSingleLine(true)
-
             inputType =
                 InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-
-            setPadding(
-                dp(14),
-                dp(12),
-                dp(14),
-                dp(12)
-            )
-
-            background = rounded(
-                panelColor,
-                purple,
-                14,
-                1
-            )
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(panelColor, purple, 14, 1)
         }
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(8), dp(22), dp(5))
-
             addView(
                 codeInput,
                 LinearLayout.LayoutParams(
@@ -365,14 +357,12 @@ class MainActivity : Activity() {
 
         dialog.setOnShowListener {
 
-            val continueButton = dialog.getButton(
-                AlertDialog.BUTTON_POSITIVE
-            )
+            val continueButton =
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
 
             continueButton.setOnClickListener {
 
-                val code = codeInput.text
-                    .toString()
+                val code = codeInput.text.toString()
                     .trim()
                     .uppercase()
 
@@ -387,14 +377,12 @@ class MainActivity : Activity() {
                 verifyGuestCode(code) { success, message ->
 
                     if (success) {
-
                         accessPrefs.edit()
                             .putString("access_code", code)
                             .apply()
 
                         dialog.dismiss()
                         openBrowser()
-
                     } else {
                         continueButton.isEnabled = true
                         continueButton.text = "متابعة"
@@ -411,10 +399,6 @@ class MainActivity : Activity() {
 
         dialog.show()
     }
-
-    // =====================================================
-    // SAVE DEVICE AND LAST LOGIN
-    // =====================================================
 
     private fun recordDeviceLogin(
         code: String,
@@ -443,17 +427,12 @@ class MainActivity : Activity() {
             }
     }
 
-    // =====================================================
-    // FIREBASE FIRST LOGIN VERIFICATION
-    // =====================================================
-
     private fun verifyGuestCode(
         code: String,
         result: (Boolean, String) -> Unit
     ) {
 
         fun checkCode() {
-
             firestore.collection("access_codes")
                 .document(code)
                 .get(Source.SERVER)
@@ -463,7 +442,6 @@ class MainActivity : Activity() {
                         document.getBoolean("active") == true
 
                     if (document.exists() && isActive) {
-
                         val personName =
                             document.getString("personName")
                                 ?: "ضيف NOVA"
@@ -475,9 +453,7 @@ class MainActivity : Activity() {
                         ).show()
 
                         recordDeviceLogin(code, personName)
-
                         result(true, "تم التحقق")
-
                     } else {
                         result(
                             false,
@@ -509,14 +485,9 @@ class MainActivity : Activity() {
         }
     }
 
-    // =====================================================
-    // VERIFY SAVED CODE WHEN APP STARTS
-    // =====================================================
-
     private fun verifySavedGuestCode(code: String) {
 
         fun checkCode() {
-
             firestore.collection("access_codes")
                 .document(code)
                 .get(Source.SERVER)
@@ -526,17 +497,13 @@ class MainActivity : Activity() {
                         document.getBoolean("active") == true
 
                     if (document.exists() && isActive) {
-
                         val personName =
                             document.getString("personName")
                                 ?: "ضيف NOVA"
 
                         recordDeviceLogin(code, personName)
-
                         openBrowser()
-
                     } else {
-
                         accessPrefs.edit()
                             .remove("access_code")
                             .apply()
@@ -567,10 +534,6 @@ class MainActivity : Activity() {
                 }
         }
     }
-
-    // =====================================================
-    // RETRY SCREEN
-    // =====================================================
 
     private fun showSavedCodeRetryScreen(code: String) {
 
@@ -603,12 +566,7 @@ class MainActivity : Activity() {
         )
 
         screen.addView(
-            makeText(
-                "NOVA BROWSER",
-                25f,
-                Color.WHITE,
-                true
-            )
+            makeText("NOVA BROWSER", 25f, Color.WHITE, true)
         )
 
         screen.addView(
@@ -652,18 +610,16 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // SAVE AND RESTORE TABS
+    // SAVE / RESTORE TABS
     // =====================================================
 
     private fun saveTabs() {
-
         if (restoringTabs) return
 
         try {
             val array = JSONArray()
 
             tabs.forEach { tab ->
-
                 val url = tab.webView.url ?: ""
 
                 val item = JSONObject().apply {
@@ -691,7 +647,6 @@ class MainActivity : Activity() {
     }
 
     private fun restoreTabs() {
-
         val saved = tabsPrefs.getString(TABS_KEY, null)
 
         if (saved.isNullOrBlank()) {
@@ -711,15 +666,11 @@ class MainActivity : Activity() {
             }
 
             for (i in 0 until array.length()) {
-
                 val item = array.optJSONObject(i) ?: continue
 
-                val url = item.optString("url", "")
-                val title = item.optString("title", "صفحة جديدة")
-
                 createTab(
-                    initialUrl = url,
-                    initialTitle = title,
+                    initialUrl = item.optString("url", ""),
+                    initialTitle = item.optString("title", "صفحة جديدة"),
                     selectAfterCreate = false
                 )
             }
@@ -731,7 +682,8 @@ class MainActivity : Activity() {
             }
 
             val savedIndex = tabsPrefs.getInt(CURRENT_TAB_KEY, 0)
-            val selectedIndex = savedIndex.coerceIn(0, tabs.lastIndex)
+            val selectedIndex =
+                savedIndex.coerceIn(0, tabs.lastIndex)
 
             restoringTabs = false
             selectTab(tabs[selectedIndex])
@@ -745,7 +697,6 @@ class MainActivity : Activity() {
             saveTabs()
 
         } catch (error: Exception) {
-
             Log.e("NOVA_TABS", "Failed to restore tabs", error)
 
             restoringTabs = false
@@ -764,7 +715,7 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // ORIGINAL BROWSER INTERFACE
+    // BROWSER INTERFACE
     // =====================================================
 
     private fun buildInterface() {
@@ -788,10 +739,7 @@ class MainActivity : Activity() {
 
         logo.setOnClickListener {
             startActivity(
-                Intent(
-                    this@MainActivity,
-                    AdminActivity::class.java
-                )
+                Intent(this@MainActivity, AdminActivity::class.java)
             )
         }
 
@@ -821,12 +769,10 @@ class MainActivity : Activity() {
             )
         )
 
-        val appsButton = makeButton("▦") {
-            showApps()
-        }
-
         header.addView(
-            appsButton,
+            makeButton("▦") {
+                showApps()
+            },
             LinearLayout.LayoutParams(dp(48), dp(46))
         )
 
@@ -836,12 +782,10 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(5), dp(8), dp(5))
         }
 
-        val addTabButton = makeButton("+") {
-            addTab()
-        }
-
         tabsRow.addView(
-            addTabButton,
+            makeButton("+") {
+                addTab()
+            },
             LinearLayout.LayoutParams(dp(48), dp(44))
         )
 
@@ -858,15 +802,18 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(7), dp(12), dp(7))
         }
 
-        val infoButton = makeButton("ⓘ") {
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("NOVA BROWSER")
-                .setMessage(
-                    "متصفح NOVA يعمل بمحرك Android WebView."
-                )
-                .setPositiveButton("حسناً", null)
-                .show()
-        }
+        searchRow.addView(
+            makeButton("ⓘ") {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("NOVA BROWSER")
+                    .setMessage(
+                        "متصفح NOVA يعمل بمحرك Android WebView."
+                    )
+                    .setPositiveButton("حسناً", null)
+                    .show()
+            },
+            LinearLayout.LayoutParams(dp(45), dp(48))
+        )
 
         address = EditText(this).apply {
             hint = "ابحث أو اكتب عنواناً"
@@ -881,7 +828,6 @@ class MainActivity : Activity() {
 
             imeOptions = EditorInfo.IME_ACTION_GO
             setPadding(dp(12), 0, dp(12), 0)
-
             background = rounded(
                 Color.rgb(15, 11, 24),
                 purple,
@@ -902,15 +848,6 @@ class MainActivity : Activity() {
             }
         }
 
-        val searchButton = makeButton("⌕") {
-            openAddress()
-        }
-
-        searchRow.addView(
-            infoButton,
-            LinearLayout.LayoutParams(dp(45), dp(48))
-        )
-
         searchRow.addView(
             address,
             LinearLayout.LayoutParams(0, dp(48), 1f).apply {
@@ -919,7 +856,9 @@ class MainActivity : Activity() {
         )
 
         searchRow.addView(
-            searchButton,
+            makeButton("⌕") {
+                openAddress()
+            },
             LinearLayout.LayoutParams(dp(48), dp(48))
         )
 
@@ -927,6 +866,31 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.BLACK)
             clipChildren = true
         }
+
+        // زر الأتمتة العائم
+        automationButton = makeButton("🤖") {
+            showAutomationMenu()
+        }.apply {
+            textSize = 23f
+            background = rounded(
+                Color.rgb(85, 30, 135),
+                purple,
+                50,
+                2
+            )
+            elevation = dp(10).toFloat()
+        }
+
+        browserArea.addView(
+            automationButton,
+            FrameLayout.LayoutParams(
+                dp(58),
+                dp(58),
+                Gravity.BOTTOM or Gravity.LEFT
+            ).apply {
+                setMargins(dp(14), dp(10), dp(14), dp(14))
+            }
+        )
 
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -945,50 +909,32 @@ class MainActivity : Activity() {
         }
 
         tabCounter = makeText("1", 15f, purple, true)
-
-        tabCounter.background = rounded(
-            panelColor,
-            purple,
-            20,
-            1
-        )
-
-        tabCounter.setPadding(
-            dp(12), dp(10), dp(12), dp(10)
-        )
-
+        tabCounter.background = rounded(panelColor, purple, 20, 1)
+        tabCounter.setPadding(dp(12), dp(10), dp(12), dp(10))
         tabCounter.setOnClickListener {
             showTabs()
         }
 
-        val homeButton = makeButton("⌂") {
-            loadHomePage()
-        }
-
-        val backButton = makeButton("‹") {
-            currentTab?.webView?.let {
-                if (it.canGoBack()) it.goBack()
-            }
-        }
-
-        val forwardButton = makeButton("›") {
-            currentTab?.webView?.let {
-                if (it.canGoForward()) it.goForward()
-            }
-        }
-
-        val refreshButton = makeButton("↻") {
-            currentTab?.webView?.reload()
-        }
-
-        listOf(
+        val buttons = listOf(
             menuButton,
             tabCounter,
-            homeButton,
-            backButton,
-            forwardButton,
-            refreshButton
-        ).forEach { button ->
+            makeButton("⌂") { loadHomePage() },
+            makeButton("‹") {
+                currentTab?.webView?.let {
+                    if (it.canGoBack()) it.goBack()
+                }
+            },
+            makeButton("›") {
+                currentTab?.webView?.let {
+                    if (it.canGoForward()) it.goForward()
+                }
+            },
+            makeButton("↻") {
+                currentTab?.webView?.reload()
+            }
+        )
+
+        buttons.forEach { button ->
             bottom.addView(
                 button,
                 LinearLayout.LayoutParams(0, dp(48), 1f).apply {
@@ -1036,11 +982,7 @@ class MainActivity : Activity() {
     // =====================================================
 
     private fun addTab() {
-        createTab(
-            initialUrl = "",
-            initialTitle = "صفحة جديدة",
-            selectAfterCreate = true
-        )
+        createTab("", "صفحة جديدة", true)
     }
 
     private fun createTab(
@@ -1079,7 +1021,6 @@ class MainActivity : Activity() {
                 if (view == null || url == null) return
 
                 if (view == currentTab?.webView) {
-
                     if (!url.startsWith("https://nova.local")) {
                         address.setText(url)
 
@@ -1090,7 +1031,6 @@ class MainActivity : Activity() {
 
                         tab.title = pageTitle
                         addToHistory(pageTitle, url)
-
                     } else {
                         address.setText("")
                         tab.title = "الرئيسية"
@@ -1110,13 +1050,11 @@ class MainActivity : Activity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
-
             override fun onReceivedTitle(
                 view: WebView?,
                 title: String?
             ) {
-                val safeTitle =
-                    title?.takeIf { it.isNotBlank() }
+                val safeTitle = title?.takeIf { it.isNotBlank() }
 
                 if (safeTitle != null) {
                     tab.title = safeTitle
@@ -1128,7 +1066,6 @@ class MainActivity : Activity() {
 
         addTabView(tab)
 
-        // إضافة WebView مرة واحدة فقط
         browserArea.addView(
             webView,
             FrameLayout.LayoutParams(
@@ -1136,6 +1073,9 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
+
+        // إبقاء زر الأتمتة فوق صفحة الويب
+        automationButton?.bringToFront()
 
         if (selectAfterCreate) {
             selectTab(tab)
@@ -1150,9 +1090,7 @@ class MainActivity : Activity() {
         updateCounter()
         enableSwipe(webView)
 
-        if (!restoringTabs) {
-            saveTabs()
-        }
+        if (!restoringTabs) saveTabs()
     }
 
     private fun addTabView(tab: BrowserTab) {
@@ -1173,20 +1111,12 @@ class MainActivity : Activity() {
         )
 
         title.maxLines = 1
-
         title.setOnClickListener {
             selectTab(tab)
         }
 
-        val close = makeText(
-            "×",
-            20f,
-            purple,
-            true
-        )
-
+        val close = makeText("×", 20f, purple, true)
         close.setPadding(dp(5), 0, dp(5), 0)
-
         close.setOnClickListener {
             closeTab(tab)
         }
@@ -1206,29 +1136,20 @@ class MainActivity : Activity() {
     }
 
     private fun updateTabLabel(tab: BrowserTab) {
-
         val container =
             tabBar.findViewWithTag<View>(tab.id) as? LinearLayout
                 ?: return
 
-        val title = container.getChildAt(0) as? TextView
-            ?: return
-
+        val title = container.getChildAt(0) as? TextView ?: return
         title.text = "🌐 " + tab.title.take(13)
     }
 
-    // =====================================================
-    // FAST TAB SWITCHING
-    // =====================================================
-
     private fun selectTab(tab: BrowserTab) {
-
         if (!tabs.contains(tab)) return
 
         currentTab = tab
 
         tabs.forEach { item ->
-
             if (item == tab) {
                 item.webView.visibility = View.VISIBLE
                 item.webView.onResume()
@@ -1246,6 +1167,7 @@ class MainActivity : Activity() {
             }
         )
 
+        automationButton?.bringToFront()
         updateCounter()
         saveTabs()
     }
@@ -1262,20 +1184,18 @@ class MainActivity : Activity() {
         }
 
         val index = tabs.indexOf(tab)
-
         if (index == -1) return
 
-        val wasCurrent = currentTab == tab
+        stopAutomation(tab, null)
 
-        val tabView =
-            tabBar.findViewWithTag<View>(tab.id)
+        val wasCurrent = currentTab == tab
+        val tabView = tabBar.findViewWithTag<View>(tab.id)
 
         if (tabView != null) {
             tabBar.removeView(tabView)
         }
 
         browserArea.removeView(tab.webView)
-
         tab.webView.stopLoading()
         tab.webView.onPause()
         tab.webView.destroy()
@@ -1300,13 +1220,11 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // SEARCH
+    // ADDRESS BAR
     // =====================================================
 
     private fun openAddress() {
-
         val text = address.text.toString().trim()
-
         if (text.isEmpty()) return
 
         val url = if (
@@ -1315,8 +1233,7 @@ class MainActivity : Activity() {
         ) {
             text
         } else if (
-            text.contains(".") &&
-            !text.contains(" ")
+            text.contains(".") && !text.contains(" ")
         ) {
             "https://$text"
         } else {
@@ -1331,9 +1248,7 @@ class MainActivity : Activity() {
     // =====================================================
 
     private fun loadHomePage() {
-        currentTab?.let {
-            loadHomePage(it)
-        }
+        currentTab?.let { loadHomePage(it) }
     }
 
     private fun loadHomePage(tab: BrowserTab) {
@@ -1374,26 +1289,16 @@ class MainActivity : Activity() {
                     box-shadow: 0 0 20px #a941ff,
                     inset 0 0 20px #7520b8;
                 }
-                h1 {
-                    font-size: 25px;
-                    margin: 12px 0 5px;
-                }
-                .sub {
-                    color: #c99aff;
-                    font-size: 14px;
-                }
+                h1 { font-size: 25px; margin: 12px 0 5px; }
+                .sub { color: #c99aff; font-size: 14px; }
                 .search {
                     margin: 32px 0 25px;
                     padding: 20px 15px;
                     border: 1px solid #a941ff;
                     border-radius: 22px;
                     background: rgba(25,14,40,.8);
-                    box-shadow: 0 0 15px rgba(169,65,255,.35);
                 }
-                .google {
-                    font-size: 28px;
-                    font-weight: bold;
-                }
+                .google { font-size: 28px; font-weight: bold; }
                 .google span:nth-child(1) {color:#4285F4}
                 .google span:nth-child(2) {color:#EA4335}
                 .google span:nth-child(3) {color:#FBBC05}
@@ -1405,10 +1310,7 @@ class MainActivity : Activity() {
                     font-size: 13px;
                     line-height: 1.8;
                 }
-                h3 {
-                    text-align: right;
-                    margin: 30px 0 14px;
-                }
+                h3 { text-align: right; margin: 30px 0 14px; }
                 .sites {
                     display: flex;
                     justify-content: space-between;
@@ -1422,7 +1324,6 @@ class MainActivity : Activity() {
                     border: 1px solid #8d35d0;
                     border-radius: 15px;
                     padding: 13px 2px;
-                    box-shadow: 0 0 10px rgba(169,65,255,.2);
                     font-size: 12px;
                 }
                 .ico {
@@ -1449,11 +1350,10 @@ class MainActivity : Activity() {
 
                 <div class="search">
                     <div class="google">
-                        <span>G</span><span>o</span><span>o</span><span>g</span><span>l</span><span>e</span>
+                        <span>G</span><span>o</span><span>o</span>
+                        <span>g</span><span>l</span><span>e</span>
                     </div>
-                    <h3 style="text-align:center">
-                        ابدأ من شريط العنوان
-                    </h3>
+                    <h3 style="text-align:center">ابدأ من شريط العنوان</h3>
                     <div class="hint">
                         اكتب كلمة للبحث في Google أو أدخل عنوان موقع لفتحه مباشرة
                     </div>
@@ -1477,7 +1377,7 @@ class MainActivity : Activity() {
                 </div>
 
                 <a class="extra" href="https://fcms.cbl.gov.ly/">
-                    🛡️ زيارة رابط الاختبار المؤقت
+                    🛡️ زيارة موقع المصرف المركزي
                 </a>
             </body>
             </html>
@@ -1497,20 +1397,13 @@ class MainActivity : Activity() {
     // =====================================================
 
     private fun addToHistory(title: String, url: String) {
-
-        if (
-            url.isBlank() ||
-            url.startsWith("https://nova.local")
-        ) {
+        if (url.isBlank() || url.startsWith("https://nova.local")) {
             return
         }
 
         if (history.lastOrNull()?.second != url) {
             history.add(title to url)
-
-            if (history.size > 100) {
-                history.removeAt(0)
-            }
+            if (history.size > 100) history.removeAt(0)
         }
     }
 
@@ -1519,16 +1412,13 @@ class MainActivity : Activity() {
         if (history.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("السجل")
-                .setMessage(
-                    "لا توجد زيارات حديثة في هذه الجلسة."
-                )
+                .setMessage("لا توجد زيارات حديثة في هذه الجلسة.")
                 .setPositiveButton("حسناً", null)
                 .show()
             return
         }
 
         val reversedHistory = history.asReversed()
-
         val entries = reversedHistory.map {
             "${it.first}\n${it.second}"
         }.toTypedArray()
@@ -1542,7 +1432,6 @@ class MainActivity : Activity() {
             }
             .setNeutralButton("مسح السجل") { _, _ ->
                 history.clear()
-
                 Toast.makeText(
                     this,
                     "تم مسح سجل هذه الجلسة",
@@ -1558,7 +1447,6 @@ class MainActivity : Activity() {
     // =====================================================
 
     private fun showApps() {
-
         val sites = arrayOf(
             "Google",
             "YouTube",
@@ -1594,29 +1482,25 @@ class MainActivity : Activity() {
         popup.menu.add("الصفحة الرئيسية")
         popup.menu.add("تبويب جديد")
         popup.menu.add("إغلاق التبويب الحالي")
-        popup.menu.add("زيارة رابط الاختبار المؤقت")
+        popup.menu.add("زيارة موقع المصرف المركزي")
+        popup.menu.add("إعدادات الأتمتة")
 
         popup.setOnMenuItemClickListener { item ->
 
             when (item.title.toString()) {
-
                 "مكتبة الأخيرة" -> showHistory()
-
                 "الصفحة الرئيسية" -> loadHomePage()
-
                 "تبويب جديد" -> addTab()
 
                 "إغلاق التبويب الحالي" -> {
-                    currentTab?.let { tab ->
-                        closeTab(tab)
-                    }
+                    currentTab?.let { closeTab(it) }
                 }
 
-                "زيارة رابط الاختبار المؤقت" -> {
-                    currentTab?.webView?.loadUrl(
-                        "https://fcms.cbl.gov.ly/"
-                    )
+                "زيارة موقع المصرف المركزي" -> {
+                    currentTab?.webView?.loadUrl(AUTOMATION_URL)
                 }
+
+                "إعدادات الأتمتة" -> showAutomationMenu()
             }
 
             true
@@ -1630,7 +1514,6 @@ class MainActivity : Activity() {
     // =====================================================
 
     private fun showTabs() {
-
         val names = tabs.map {
             "تبويب ${it.id} - ${it.title}"
         }.toTypedArray()
@@ -1642,6 +1525,447 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("إغلاق", null)
             .show()
+    }
+
+    // =====================================================
+    // AUTOMATION MENU
+    // =====================================================
+
+    private fun showAutomationMenu() {
+
+        val options = arrayOf(
+            "تشغيل الأتمتة — التبويب الحالي",
+            "تشغيل الأتمتة — جميع التبويبات",
+            "إيقاف الأتمتة — التبويب الحالي",
+            "إيقاف الأتمتة — جميع التبويبات"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("NOVA AUTOMATION")
+            .setItems(options) { _, which ->
+
+                when (which) {
+                    0 -> {
+                        currentTab?.let {
+                            startAutomation(it)
+                        } ?: showAutomationMessage(
+                            "لا يوجد تبويب مفتوح"
+                        )
+                    }
+
+                    1 -> {
+                        if (tabs.isEmpty()) {
+                            showAutomationMessage(
+                                "لا توجد تبويبات مفتوحة"
+                            )
+                        } else {
+                            tabs.toList().forEach {
+                                startAutomation(it)
+                            }
+                        }
+                    }
+
+                    2 -> {
+                        currentTab?.let {
+                            stopAutomation(it, "تم إيقاف الأتمتة")
+                        }
+                    }
+
+                    3 -> stopAllAutomation()
+                }
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
+    private fun showAutomationMessage(message: String) {
+        Toast.makeText(
+            this,
+            message,
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    // =====================================================
+    // AUTOMATION START / STOP
+    // =====================================================
+
+    private fun startAutomation(tab: BrowserTab) {
+
+        if (!tabs.contains(tab)) return
+
+        stopAutomation(tab, null)
+
+        automationStages[tab.id] = 0
+        automationStageAttempts[tab.id] = 0
+
+        showAutomationMessage(
+            "بدأت الأتمتة في التبويب ${tab.id}"
+        )
+
+        val currentUrl = tab.webView.url.orEmpty()
+
+        if (!currentUrl.contains("fcms.cbl.gov.ly")) {
+            tab.webView.loadUrl(AUTOMATION_URL)
+        }
+
+        scheduleAutomation(tab, 3000L)
+    }
+
+    private fun scheduleAutomation(
+        tab: BrowserTab,
+        delay: Long = AUTOMATION_INTERVAL
+    ) {
+
+        if (!tabs.contains(tab)) return
+        if (!automationStages.containsKey(tab.id)) return
+
+        automationJobs[tab.id]?.let {
+            automationHandler.removeCallbacks(it)
+        }
+
+        val job = Runnable {
+            if (
+                tabs.contains(tab) &&
+                automationStages.containsKey(tab.id)
+            ) {
+                runAutomationStep(tab)
+            }
+        }
+
+        automationJobs[tab.id] = job
+        automationHandler.postDelayed(job, delay)
+    }
+
+    private fun runAutomationStep(tab: BrowserTab) {
+
+        val stage = automationStages[tab.id] ?: return
+
+        val attempts =
+            (automationStageAttempts[tab.id] ?: 0) + 1
+
+        automationStageAttempts[tab.id] = attempts
+
+        if (attempts > MAX_STAGE_ATTEMPTS) {
+            stopAutomation(
+                tab,
+                "توقفت الأتمتة: لم تظهر الخطوة المطلوبة. راجع الموقع يدوياً."
+            )
+            return
+        }
+
+        tab.webView.evaluateJavascript(
+            buildAutomationScript(stage)
+        ) { result ->
+
+            if (!automationStages.containsKey(tab.id)) {
+                return@evaluateJavascript
+            }
+
+            val status = result
+                ?.trim()
+                ?.removeSurrounding("\"")
+                ?: "ERROR"
+
+            handleAutomationResult(tab, stage, status)
+        }
+    }
+
+    // =====================================================
+    // AUTOMATION JAVASCRIPT
+    // =====================================================
+
+    private fun buildAutomationScript(stage: Int): String {
+
+        val company = JSONObject.quote(AUTOMATION_COMPANY)
+
+        return """
+            (function() {
+                try {
+                    const company = $company;
+                    const stage = $stage;
+
+                    function clean(value) {
+                        return (value || "")
+                            .replace(/\s+/g, " ")
+                            .trim();
+                    }
+
+                    function visible(element) {
+                        if (!element) return false;
+
+                        const style = window.getComputedStyle(element);
+                        const rect = element.getBoundingClientRect();
+
+                        return style.display !== "none" &&
+                               style.visibility !== "hidden" &&
+                               rect.width > 0 &&
+                               rect.height > 0;
+                    }
+
+                    function label(element) {
+                        return clean(
+                            element.innerText ||
+                            element.value ||
+                            element.getAttribute("aria-label") ||
+                            element.getAttribute("title")
+                        );
+                    }
+
+                    const allVisible = Array.from(
+                        document.querySelectorAll(
+                            'button, a, [role="button"], [role="option"], input[type="button"], input[type="submit"]'
+                        )
+                    ).filter(visible);
+
+                    // اكتشاف اختبارات الحماية والتوقف عندها.
+                    const securityChallenge =
+                        document.querySelector(
+                            'iframe[src*="captcha"], iframe[src*="recaptcha"], .g-recaptcha, [data-sitekey]'
+                        ) ||
+                        /captcha|تحقق أنك لست روبوت|لست روبوتاً/i.test(
+                            document.body ? document.body.innerText : ""
+                        );
+
+                    if (securityChallenge) {
+                        return "SECURITY_CHALLENGE";
+                    }
+
+                    // لا يتم النقر على تأكيد الحجز إطلاقاً.
+                    const confirmation = allVisible.some(function(element) {
+                        return label(element).includes("تأكيد الحجز");
+                    });
+
+                    if (confirmation) {
+                        return "CONFIRMATION";
+                    }
+
+                    function clickExactOrContains(target) {
+                        const found = allVisible.find(function(element) {
+                            const text = label(element);
+                            return text === target || text.includes(target);
+                        });
+
+                        if (!found) return false;
+
+                        found.click();
+                        return true;
+                    }
+
+                    function findCompanyInput() {
+                        const inputs = Array.from(
+                            document.querySelectorAll(
+                                'input:not([type="hidden"]), textarea'
+                            )
+                        ).filter(visible);
+
+                        return inputs.find(function(input) {
+                            const description = clean(
+                                (input.placeholder || "") + " " +
+                                (input.getAttribute("aria-label") || "") + " " +
+                                (input.name || "") + " " +
+                                (input.id || "")
+                            ).toLowerCase();
+
+                            return description.includes("شركة") ||
+                                   description.includes("company");
+                        });
+                    }
+
+                    function findExactCompany() {
+                        const candidates = Array.from(
+                            document.querySelectorAll(
+                                '[role="option"], li, button, a, [role="button"], span, div'
+                            )
+                        ).filter(visible);
+
+                        // اختيار أصغر عنصر يحمل النص المطابق بالضبط
+                        // لتقليل احتمال النقر على حاوية كبيرة.
+                        const matches = candidates.filter(function(element) {
+                            return clean(element.innerText) === company;
+                        });
+
+                        matches.sort(function(a, b) {
+                            return (
+                                a.getBoundingClientRect().width *
+                                a.getBoundingClientRect().height
+                            ) - (
+                                b.getBoundingClientRect().width *
+                                b.getBoundingClientRect().height
+                            );
+                        });
+
+                        return matches.length ? matches[0] : null;
+                    }
+
+                    if (stage === 0) {
+                        return clickExactOrContains("عرض الطلب")
+                            ? "REQUEST_OPENED"
+                            : "WAIT_REQUEST";
+                    }
+
+                    if (stage === 1) {
+                        return clickExactOrContains("اختيار الشركة")
+                            ? "COMPANY_MENU_OPENED"
+                            : "WAIT_COMPANY_MENU";
+                    }
+
+                    if (stage === 2) {
+                        const input = findCompanyInput();
+
+                        if (input) {
+                            input.focus();
+                            input.value = company;
+
+                            input.dispatchEvent(
+                                new Event("input", { bubbles: true })
+                            );
+
+                            input.dispatchEvent(
+                                new Event("change", { bubbles: true })
+                            );
+
+                            input.dispatchEvent(
+                                new KeyboardEvent("keyup", {
+                                    bubbles: true,
+                                    key: "Enter"
+                                })
+                            );
+                        }
+
+                        const exactCompany = findExactCompany();
+
+                        if (exactCompany) {
+                            exactCompany.click();
+                            return "COMPANY_SELECTED";
+                        }
+
+                        return "WAIT_COMPANY";
+                    }
+
+                    if (stage === 3) {
+                        return "WAIT_CONFIRMATION";
+                    }
+
+                    return "UNKNOWN_STAGE";
+
+                } catch (error) {
+                    return "ERROR";
+                }
+            })();
+        """.trimIndent()
+    }
+
+    // =====================================================
+    // AUTOMATION RESULT HANDLER
+    // =====================================================
+
+    private fun handleAutomationResult(
+        tab: BrowserTab,
+        stage: Int,
+        status: String
+    ) {
+
+        if (!automationStages.containsKey(tab.id)) return
+
+        when (status) {
+
+            "SECURITY_CHALLENGE" -> {
+                stopAutomation(
+                    tab,
+                    "ظهر اختبار أمني. تعامل معه يدوياً ثم شغّل الأتمتة من جديد."
+                )
+                return
+            }
+
+            "CONFIRMATION" -> {
+                stopAutomation(
+                    tab,
+                    "ظهر تأكيد الحجز. توقفت الأتمتة؛ راجع البيانات وأكمل يدوياً."
+                )
+                return
+            }
+
+            "REQUEST_OPENED" -> {
+                automationStages[tab.id] = 1
+                automationStageAttempts[tab.id] = 0
+                showAutomationMessage("تم فتح الطلب")
+            }
+
+            "COMPANY_MENU_OPENED" -> {
+                automationStages[tab.id] = 2
+                automationStageAttempts[tab.id] = 0
+                showAutomationMessage("تم فتح اختيار الشركة")
+            }
+
+            "COMPANY_SELECTED" -> {
+                automationStages[tab.id] = 3
+                automationStageAttempts[tab.id] = 0
+                showAutomationMessage(
+                    "تم اختيار $AUTOMATION_COMPANY"
+                )
+            }
+
+            "WAIT_COMPANY" -> {
+                val attempts =
+                    automationStageAttempts[tab.id] ?: 0
+
+                if (attempts >= MAX_STAGE_ATTEMPTS) {
+                    stopAutomation(
+                        tab,
+                        "لم يتم العثور على $AUTOMATION_COMPANY. لم يتم اختيار شركة أخرى."
+                    )
+                    return
+                }
+            }
+
+            "ERROR" -> {
+                Log.w(
+                    "NOVA_AUTOMATION",
+                    "JavaScript error in tab ${tab.id}"
+                )
+            }
+        }
+
+        scheduleAutomation(tab)
+    }
+
+    private fun stopAutomation(
+        tab: BrowserTab,
+        message: String?
+    ) {
+
+        automationJobs[tab.id]?.let {
+            automationHandler.removeCallbacks(it)
+        }
+
+        automationJobs.remove(tab.id)
+        automationStages.remove(tab.id)
+        automationStageAttempts.remove(tab.id)
+
+        if (!message.isNullOrBlank()) {
+            showAutomationMessage(message)
+        }
+    }
+
+    private fun stopAllAutomation() {
+
+        val activeIds = automationStages.keys.toList()
+
+        activeIds.forEach { id ->
+
+            automationJobs[id]?.let {
+                automationHandler.removeCallbacks(it)
+            }
+
+            automationJobs.remove(id)
+            automationStages.remove(id)
+            automationStageAttempts.remove(id)
+        }
+
+        showAutomationMessage(
+            "تم إيقاف الأتمتة في جميع التبويبات"
+        )
     }
 
     // =====================================================
@@ -1670,12 +1994,8 @@ class MainActivity : Activity() {
                         abs(dx) > dp(110) &&
                         abs(dx) > abs(dy) * 1.5f
                     ) {
-                        if (
-                            dx > 0 &&
-                            webView.canGoBack()
-                        ) {
+                        if (dx > 0 && webView.canGoBack()) {
                             webView.goBack()
-
                         } else if (
                             dx < 0 &&
                             webView.canGoForward()
@@ -1691,7 +2011,7 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // SAVE WHEN APP GOES TO BACKGROUND
+    // ACTIVITY LIFECYCLE
     // =====================================================
 
     override fun onPause() {
@@ -1706,7 +2026,6 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-
         currentTab?.webView?.onResume()
     }
 
@@ -1715,12 +2034,9 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
-    // =====================================================
-    // CLEANUP
-    // =====================================================
-
     override fun onDestroy() {
 
+        stopAllAutomation()
         saveTabs()
 
         tabs.forEach {
