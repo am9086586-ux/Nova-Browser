@@ -13,7 +13,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.webkit.WebChromeClient
@@ -116,6 +115,10 @@ class MainActivity : Activity() {
         }
     }
 
+    // =====================================================
+    // FIREBASE AUTH + APP STATUS
+    // =====================================================
+
     private fun checkAppStatus() {
 
         if (statusCheckInProgress || isFinishing || isDestroyed) {
@@ -125,85 +128,132 @@ class MainActivity : Activity() {
         statusCheckInProgress = true
         showStatusLoadingScreen()
 
-        functions
-            .getHttpsCallable("getAppStatus")
-            .call()
-            .addOnSuccessListener { task ->
+        // طلب حالة التطبيق بعد التأكد من تسجيل الدخول
+        fun requestStatus() {
 
+            if (isFinishing || isDestroyed) {
                 statusCheckInProgress = false
-
-                val data = task.data as? Map<*, *>
-
-                if (data == null) {
-                    appStatusChecked = false
-                    showStatusErrorScreen()
-                    return@addOnSuccessListener
-                }
-
-                val maintenanceEnabled =
-                    data["maintenanceEnabled"] as? Boolean ?: false
-
-                val maintenanceMessage =
-                    data["maintenanceMessage"] as? String
-                        ?: "التطبيق تحت الصيانة حالياً."
-
-                val forceUpdateEnabled =
-                    data["forceUpdateEnabled"] as? Boolean ?: false
-
-                minimumVersionCode =
-                    (data["latestVersionCode"] as? Number)
-                        ?.toLong() ?: 0L
-
-                val updateMessage =
-                    data["updateMessage"] as? String
-                        ?: "يرجى تحديث التطبيق للمتابعة."
-
-                forceUpdateUrl =
-                    data["downloadUrl"] as? String ?: ""
-
-                if (maintenanceEnabled) {
-                    appStatusChecked = false
-                    maintenanceMode = true
-                    showMaintenanceScreen(maintenanceMessage)
-                    return@addOnSuccessListener
-                }
-
-                maintenanceMode = false
-
-                if (
-                    forceUpdateEnabled &&
-                    getCurrentVersionCode() < minimumVersionCode
-                ) {
-                    appStatusChecked = false
-                    showForceUpdateScreen(updateMessage)
-                    return@addOnSuccessListener
-                }
-
-                appStatusChecked = true
-
-                // استخدام نفس المفتاح الذي يتم حفظ الرمز به
-                val savedCode =
-                    accessPrefs.getString("guest_code", null)
-
-                if (!savedCode.isNullOrBlank()) {
-                    verifySavedGuestCode()
-                } else {
-                    showEntryScreen()
-                }
+                return
             }
-            .addOnFailureListener { error ->
 
-                statusCheckInProgress = false
-                appStatusChecked = false
+            functions
+                .getHttpsCallable("getAppStatus")
+                .call()
+                .addOnSuccessListener { result ->
 
-                Log.e(
-                    "NOVA_STATUS",
-                    "Status check failed",
-                    error
-                )
+                    statusCheckInProgress = false
 
-                showStatusErrorScreen()
-            }
+                    val data = result.data as? Map<*, *>
+
+                    if (data == null) {
+                        appStatusChecked = false
+                        showStatusErrorScreen(
+                            "استجابة الخادم فارغة أو غير صحيحة."
+                        )
+                        return@addOnSuccessListener
+                    }
+
+                    val maintenanceEnabled =
+                        data["maintenanceEnabled"] as? Boolean ?: false
+
+                    val maintenanceMessage =
+                        data["maintenanceMessage"] as? String
+                            ?: "التطبيق تحت الصيانة حالياً."
+
+                    val forceUpdateEnabled =
+                        data["forceUpdateEnabled"] as? Boolean ?: false
+
+                    minimumVersionCode =
+                        (data["latestVersionCode"] as? Number)
+                            ?.toLong() ?: 0L
+
+                    val updateMessage =
+                        data["updateMessage"] as? String
+                            ?: "يرجى تحديث التطبيق للمتابعة."
+
+                    forceUpdateUrl =
+                        data["downloadUrl"] as? String ?: ""
+
+                    if (maintenanceEnabled) {
+                        appStatusChecked = false
+                        maintenanceMode = true
+                        showMaintenanceScreen(maintenanceMessage)
+                        return@addOnSuccessListener
+                    }
+
+                    maintenanceMode = false
+
+                    if (
+                        forceUpdateEnabled &&
+                        getCurrentVersionCode() < minimumVersionCode
+                    ) {
+                        appStatusChecked = false
+                        showForceUpdateScreen(updateMessage)
+                        return@addOnSuccessListener
+                    }
+
+                    appStatusChecked = true
+
+                    val savedCode =
+                        accessPrefs.getString("guest_code", null)
+
+                    if (!savedCode.isNullOrBlank()) {
+                        verifySavedGuestCode()
+                    } else {
+                        showEntryScreen()
+                    }
+                }
+                .addOnFailureListener { error ->
+
+                    statusCheckInProgress = false
+                    appStatusChecked = false
+
+                    Log.e(
+                        "NOVA_STATUS",
+                        "getAppStatus failed",
+                        error
+                    )
+
+                    val details = when (error) {
+                        is FirebaseFunctionsException ->
+                            "رمز الخطأ: ${error.code}\n" +
+                                (error.message ?: "لا توجد تفاصيل")
+
+                        else ->
+                            error.localizedMessage ?: error.toString()
+                    }
+
+                    showStatusErrorScreen(details)
+                }
+        }
+
+        // التأكد من وجود مستخدم Firebase
+        val user = firebaseAuth.currentUser
+
+        if (user != null) {
+            requestStatus()
+        } else {
+            firebaseAuth.signInAnonymously()
+                .addOnSuccessListener {
+                    requestStatus()
+                }
+                .addOnFailureListener { error ->
+
+                    statusCheckInProgress = false
+                    appStatusChecked = false
+
+                    Log.e(
+                        "NOVA_AUTH",
+                        "Anonymous sign-in failed",
+                        error
+                    )
+
+                    showStatusErrorScreen(
+                        "فشل تسجيل الدخول إلى Firebase:\n" +
+                            (error.localizedMessage ?: error.toString())
+                    )
+                }
+        }
     }
 
     // =====================================================
@@ -319,12 +369,17 @@ class MainActivity : Activity() {
         setContentView(screen)
     }
 
-    private fun showStatusErrorScreen() {
+    private fun showStatusErrorScreen(details: String = "") {
 
         val screen = statusScreen()
 
         screen.addView(
-            makeText("تعذر الاتصال بالخادم", 21f, Color.WHITE, true)
+            makeText(
+                "تعذر الاتصال بالخادم",
+                21f,
+                Color.WHITE,
+                true
+            )
         )
 
         screen.addView(
@@ -334,6 +389,23 @@ class MainActivity : Activity() {
                 Color.LTGRAY
             )
         )
+
+        if (details.isNotBlank()) {
+            val errorText = makeText(
+                details,
+                12f,
+                Color.rgb(255, 150, 150)
+            )
+
+            errorText.setPadding(
+                dp(8),
+                dp(15),
+                dp(8),
+                dp(15)
+            )
+
+            screen.addView(errorText)
+        }
 
         screen.addView(
             makeButton("إعادة المحاولة") {
@@ -370,7 +442,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // تهيئة الواجهة الأساسية قبل استخدامها
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(backgroundColor)
@@ -454,7 +525,7 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // شاشة الدخول وتفعيل الحساب
+    // ENTRY / GUEST CODE
     // =====================================================
 
     private fun showEntryScreen() {
@@ -471,20 +542,18 @@ class MainActivity : Activity() {
             30f,
             Color.WHITE,
             true
-        ).apply {
-            gravity = Gravity.CENTER
-        }
+        )
 
         val subtitle = makeText(
             "متصفحك الذكي والآمن",
             15f,
             Color.LTGRAY
-        ).apply {
-            gravity = Gravity.CENTER
-        }
+        )
 
         val enterButton = makeButton("الدخول إلى المتصفح") {
-            if (accessPrefs.getString("guest_code", null).isNullOrBlank()) {
+            if (
+                accessPrefs.getString("guest_code", null).isNullOrBlank()
+            ) {
                 showGuestCodeDialog()
             } else {
                 verifySavedGuestCode()
@@ -511,15 +580,8 @@ class MainActivity : Activity() {
             )
         )
 
-        container.addView(
-            enterButton,
-            buttonParams(52, 35)
-        )
-
-        container.addView(
-            codeButton,
-            buttonParams(52, 14)
-        )
+        container.addView(enterButton, buttonParams(52, 35))
+        container.addView(codeButton, buttonParams(52, 14))
 
         root.addView(
             container,
@@ -533,6 +595,7 @@ class MainActivity : Activity() {
     }
 
     private fun showGuestCodeDialog() {
+
         val input = EditText(this).apply {
             hint = "أدخل رمز الدخول"
             setSingleLine(true)
@@ -553,32 +616,35 @@ class MainActivity : Activity() {
             )
         }
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("تفعيل NOVA BROWSER")
             .setMessage("أدخل رمز الدخول للمتابعة")
             .setView(layout)
             .setPositiveButton("تفعيل", null)
             .setNegativeButton("إلغاء", null)
             .create()
-            .apply {
-                setOnShowListener {
-                    getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val code = input.text.toString().trim()
 
-                        if (code.isBlank()) {
-                            input.error = "أدخل الرمز أولاً"
-                            return@setOnClickListener
-                        }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener {
 
-                        activateGuestCode(code)
-                        dismiss()
+                    val code = input.text.toString().trim()
+
+                    if (code.isBlank()) {
+                        input.error = "أدخل الرمز أولاً"
+                        return@setOnClickListener
                     }
+
+                    activateGuestCode(code)
+                    dialog.dismiss()
                 }
-            }
-            .show()
+        }
+
+        dialog.show()
     }
 
     private fun activateGuestCode(code: String) {
+
         if (!appStatusChecked) {
             Toast.makeText(
                 this,
@@ -591,21 +657,34 @@ class MainActivity : Activity() {
         verifyGuestCode(code)
     }
 
-    private fun verifyGuestCode(code: String) {
-        val user = firebaseAuth.currentUser
+    // =====================================================
+    // VERIFY GUEST CODE
+    // =====================================================
 
-        if (user == null) {
+    private fun verifyGuestCode(code: String) {
+
+        if (firebaseAuth.currentUser == null) {
+
             firebaseAuth.signInAnonymously()
                 .addOnSuccessListener {
                     verifyGuestCode(code)
                 }
                 .addOnFailureListener { error ->
+
+                    Log.e(
+                        "NOVA_AUTH",
+                        "Guest authentication failed",
+                        error
+                    )
+
                     Toast.makeText(
                         this,
-                        "تعذر الاتصال بخدمة التفعيل: ${error.localizedMessage}",
+                        "تعذر تسجيل الدخول: " +
+                            (error.localizedMessage ?: "خطأ غير معروف"),
                         Toast.LENGTH_LONG
                     ).show()
                 }
+
             return
         }
 
@@ -626,12 +705,17 @@ class MainActivity : Activity() {
             .getHttpsCallable("verifyGuestCode")
             .call(data)
             .addOnSuccessListener { result ->
+
+                if (isFinishing || isDestroyed) return@addOnSuccessListener
+
                 loading.dismiss()
 
                 val response = result.data as? Map<*, *>
-                val success = response?.get("success") as? Boolean ?: false
+                val success =
+                    response?.get("success") as? Boolean ?: false
 
                 if (success) {
+
                     accessPrefs.edit()
                         .putString("guest_code", code)
                         .putBoolean("guest_activated", true)
@@ -644,9 +728,12 @@ class MainActivity : Activity() {
                     ).show()
 
                     openBrowser()
+
                 } else {
-                    val message = response?.get("message")?.toString()
-                        ?: "رمز الدخول غير صالح"
+
+                    val message =
+                        response?.get("message")?.toString()
+                            ?: "رمز الدخول غير صالح"
 
                     Toast.makeText(
                         this,
@@ -656,11 +743,18 @@ class MainActivity : Activity() {
                 }
             }
             .addOnFailureListener { error ->
+
+                if (isFinishing || isDestroyed) return@addOnFailureListener
+
                 loading.dismiss()
 
+                Log.e("NOVA_CODE", "Code verification failed", error)
+
                 val message = when (error) {
+
                     is FirebaseFunctionsException -> {
                         when (error.code) {
+
                             FirebaseFunctionsException.Code.INVALID_ARGUMENT ->
                                 "بيانات الرمز غير صحيحة"
 
@@ -668,21 +762,24 @@ class MainActivity : Activity() {
                                 "هذا الرمز غير مسموح باستخدامه"
 
                             FirebaseFunctionsException.Code.NOT_FOUND ->
-                                "رمز الدخول غير موجود"
+                                "رمز الدخول أو الدالة غير موجودة"
 
                             FirebaseFunctionsException.Code.UNAUTHENTICATED ->
-                                "انتهت جلسة التحقق، حاول مرة أخرى"
+                                "تعذر التحقق من جلسة الدخول"
 
                             FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED ->
                                 "تم تجاوز عدد المحاولات المسموح"
+
+                            FirebaseFunctionsException.Code.UNAVAILABLE ->
+                                "خدمة Firebase غير متاحة حالياً"
 
                             else ->
                                 error.message ?: "تعذر التحقق من الرمز"
                         }
                     }
 
-                    else -> error.localizedMessage
-                        ?: "حدث خطأ أثناء التفعيل"
+                    else ->
+                        error.localizedMessage ?: "حدث خطأ أثناء التفعيل"
                 }
 
                 Toast.makeText(
@@ -694,6 +791,7 @@ class MainActivity : Activity() {
     }
 
     private fun verifySavedGuestCode() {
+
         val savedCode = accessPrefs.getString("guest_code", null)
 
         if (savedCode.isNullOrBlank()) {
@@ -705,6 +803,7 @@ class MainActivity : Activity() {
     }
 
     private fun showSavedCodeRetryScreen() {
+
         root.removeAllViews()
 
         val container = LinearLayout(this).apply {
@@ -718,9 +817,7 @@ class MainActivity : Activity() {
             20f,
             Color.WHITE,
             true
-        ).apply {
-            gravity = Gravity.CENTER
-        }
+        )
 
         val retryButton = makeButton("إعادة المحاولة") {
             verifySavedGuestCode()
@@ -753,10 +850,11 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // فتح المتصفح
+    // OPEN BROWSER
     // =====================================================
 
     private fun openBrowser() {
+
         if (!appStatusChecked) {
             checkAppStatus()
             return
@@ -783,10 +881,11 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // حفظ واسترجاع التبويبات
+    // SAVE / RESTORE TABS
     // =====================================================
 
     private fun saveTabs() {
+
         if (restoringTabs) return
 
         try {
@@ -810,6 +909,7 @@ class MainActivity : Activity() {
     }
 
     private fun restoreTabs() {
+
         if (tabs.isNotEmpty()) return
 
         restoringTabs = true
@@ -819,17 +919,20 @@ class MainActivity : Activity() {
             val savedIndex = tabsPrefs.getInt(CURRENT_TAB_KEY, 0)
 
             if (!saved.isNullOrBlank()) {
+
                 val array = JSONArray(saved)
 
                 for (i in 0 until array.length()) {
-                    val item = array.optJSONObject(i) ?: continue
-                    val url = item.optString("url", "")
-                    val title = item.optString("title", "صفحة جديدة")
 
-                    createTab(
-                        url = url,
-                        title = title
+                    val item = array.optJSONObject(i) ?: continue
+
+                    val url = item.optString("url", "")
+                    val title = item.optString(
+                        "title",
+                        "صفحة جديدة"
                     )
+
+                    createTab(url, title)
                 }
             }
 
@@ -837,9 +940,11 @@ class MainActivity : Activity() {
                 createTab()
             }
 
-            selectedTabIndex = savedIndex.coerceIn(0, tabs.lastIndex)
+            selectedTabIndex =
+                savedIndex.coerceIn(0, tabs.lastIndex)
 
         } catch (e: Exception) {
+
             Log.e("NOVA_BROWSER", "Restore tabs error", e)
 
             if (tabs.isEmpty()) {
@@ -856,15 +961,15 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // بناء واجهة المتصفح
+    // BUILD BROWSER INTERFACE
     // =====================================================
 
     private fun buildInterface() {
+
         root.removeAllViews()
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(Color.rgb(18, 20, 27))
 
-        // شريط العنوان
         val addressBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -882,21 +987,25 @@ class MainActivity : Activity() {
         )
 
         address = EditText(this).apply {
+
             hint = "ابحث أو أدخل عنوان الموقع"
             setSingleLine(true)
             textSize = 14f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
             setPadding(dp(12), 0, dp(12), 0)
+
             setBackground(
                 rounded(
                     Color.rgb(45, 49, 61),
                     radius = 12
                 )
             )
+
             imeOptions = EditorInfo.IME_ACTION_GO
 
             setOnEditorActionListener { _, actionId, _ ->
+
                 if (actionId == EditorInfo.IME_ACTION_GO) {
                     openAddress()
                     true
@@ -936,7 +1045,8 @@ class MainActivity : Activity() {
             )
         )
 
-        // شريط التبويبات
+        // TAB BAR
+
         tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -952,7 +1062,8 @@ class MainActivity : Activity() {
             )
         )
 
-        // مساحة عرض المواقع
+        // BROWSER AREA
+
         browserArea = FrameLayout(this).apply {
             setBackgroundColor(Color.WHITE)
         }
@@ -966,7 +1077,8 @@ class MainActivity : Activity() {
             )
         )
 
-        // شريط التحكم السفلي
+        // BOTTOM BAR
+
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -1029,20 +1141,23 @@ class MainActivity : Activity() {
         )
 
         if (tabs.isNotEmpty()) {
-            selectTab(selectedTabIndex.coerceIn(0, tabs.lastIndex))
+            selectTab(
+                selectedTabIndex.coerceIn(0, tabs.lastIndex)
+            )
         }
 
         setContentView(root)
     }
 
     // =====================================================
-    // إنشاء تبويب جديد
+    // CREATE TAB
     // =====================================================
 
     private fun createTab(
         url: String = "",
         title: String = "صفحة جديدة"
     ) {
+
         val webView = WebView(this)
 
         webView.settings.apply {
@@ -1075,7 +1190,9 @@ class MainActivity : Activity() {
                 view: WebView?,
                 request: WebResourceRequest?
             ): Boolean {
-                val target = request?.url?.toString() ?: return false
+
+                val target =
+                    request?.url?.toString() ?: return false
 
                 return when {
                     target.startsWith("http://") ||
@@ -1090,6 +1207,7 @@ class MainActivity : Activity() {
                 url: String?,
                 favicon: android.graphics.Bitmap?
             ) {
+
                 super.onPageStarted(view, url, favicon)
 
                 if (currentTab?.id == tab.id) {
@@ -1101,9 +1219,11 @@ class MainActivity : Activity() {
                 view: WebView?,
                 url: String?
             ) {
+
                 super.onPageFinished(view, url)
 
                 tab.url = url ?: tab.url
+
                 tab.title = view?.title?.takeIf {
                     it.isNotBlank()
                 } ?: tab.title
@@ -1127,6 +1247,7 @@ class MainActivity : Activity() {
         tabs.add(tab)
 
         val tabView = TextView(this).apply {
+
             text = tab.title
             textSize = 12f
             setTextColor(Color.WHITE)
@@ -1144,6 +1265,7 @@ class MainActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
 
             setOnClickListener {
+
                 val index = tabs.indexOfFirst {
                     it.id == tab.id
                 }
@@ -1154,6 +1276,7 @@ class MainActivity : Activity() {
             }
 
             setOnLongClickListener {
+
                 val index = tabs.indexOfFirst {
                     it.id == tab.id
                 }
@@ -1169,6 +1292,7 @@ class MainActivity : Activity() {
         tabViews.add(tabView)
 
         if (::tabBar.isInitialized) {
+
             tabBar.addView(
                 tabView,
                 LinearLayout.LayoutParams(
@@ -1189,10 +1313,11 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // اختيار تبويب
+    // SELECT TAB
     // =====================================================
 
     private fun selectTab(index: Int) {
+
         if (index !in tabs.indices) return
 
         selectedTabIndex = index
@@ -1200,11 +1325,11 @@ class MainActivity : Activity() {
 
         browserArea.removeAllViews()
 
-        val selectedWebView = currentTab?.webView ?: return
+        val selectedWebView =
+            currentTab?.webView ?: return
 
-        (selectedWebView.parent as? ViewGroup)?.removeView(
-            selectedWebView
-        )
+        (selectedWebView.parent as? ViewGroup)
+            ?.removeView(selectedWebView)
 
         browserArea.addView(
             selectedWebView,
@@ -1217,6 +1342,7 @@ class MainActivity : Activity() {
         address.setText(currentTab?.url ?: "")
 
         tabViews.forEachIndexed { i, view ->
+
             view.setBackground(
                 rounded(
                     if (i == index) {
@@ -1234,15 +1360,17 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // إغلاق تبويب
+    // CLOSE TAB
     // =====================================================
 
     private fun closeTab(index: Int) {
+
         if (index !in tabs.indices) return
 
         val removedTab = tabs.removeAt(index)
 
         try {
+
             (removedTab.webView.parent as? ViewGroup)
                 ?.removeView(removedTab.webView)
 
@@ -1252,11 +1380,7 @@ class MainActivity : Activity() {
             removedTab.webView.destroy()
 
         } catch (e: Exception) {
-            Log.e(
-                "NOVA_BROWSER",
-                "Close tab error",
-                e
-            )
+            Log.e("NOVA_BROWSER", "Close tab error", e)
         }
 
         if (index < tabViews.size) {
@@ -1265,18 +1389,25 @@ class MainActivity : Activity() {
         }
 
         if (tabs.isEmpty()) {
+
             currentTab = null
             selectedTabIndex = 0
+
             createTab()
             selectTab(0)
+
             return
         }
 
         selectedTabIndex = when {
-            index < selectedTabIndex -> selectedTabIndex - 1
+            index < selectedTabIndex ->
+                selectedTabIndex - 1
+
             index == selectedTabIndex ->
                 index.coerceAtMost(tabs.lastIndex)
-            else -> selectedTabIndex
+
+            else ->
+                selectedTabIndex
         }
 
         selectTab(selectedTabIndex)
@@ -1285,13 +1416,14 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // إضافة تبويب
+    // ADD TAB
     // =====================================================
 
     private fun addTab(
         url: String = "",
         title: String = "صفحة جديدة"
     ) {
+
         createTab(url, title)
         selectTab(tabs.lastIndex)
         updateCounter()
@@ -1299,10 +1431,11 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // تحديث اسم التبويب
+    // UPDATE TAB LABEL
     // =====================================================
 
     private fun updateTabLabel(tab: BrowserTab) {
+
         val index = tabs.indexOfFirst {
             it.id == tab.id
         }
@@ -1314,11 +1447,8 @@ class MainActivity : Activity() {
         }
     }
 
-    // =====================================================
-    // تحديث عدد التبويبات
-    // =====================================================
-
     private fun updateCounter() {
+
         if (!::tabBar.isInitialized) return
 
         tabViews.forEachIndexed { index, view ->
@@ -1331,25 +1461,26 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // فتح عنوان أو بحث
+    // ADDRESS / SEARCH
     // =====================================================
 
     private fun openAddress() {
+
         val query = address.text.toString().trim()
 
         if (query.isBlank()) return
 
         val target = when {
+
             query.startsWith("https://") ||
             query.startsWith("http://") -> query
 
             query.contains(".") &&
             !query.contains(" ") -> "https://$query"
 
-            else -> {
+            else ->
                 "https://www.google.com/search?q=" +
                     Uri.encode(query)
-            }
         }
 
         currentWebView?.loadUrl(target)
@@ -1357,10 +1488,11 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // الصفحة الرئيسية
+    // HOME PAGE
     // =====================================================
 
     private fun loadHomePage() {
+
         currentWebView?.loadDataWithBaseURL(
             "https://www.google.com/",
             homePageHtml(),
@@ -1371,6 +1503,7 @@ class MainActivity : Activity() {
     }
 
     private fun homePageHtml(): String {
+
         return """
             <!DOCTYPE html>
             <html>
@@ -1420,13 +1553,14 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // سجل التصفح
+    // BROWSING HISTORY
     // =====================================================
 
     private fun addToHistory(
         url: String,
         title: String
     ) {
+
         if (
             url.isBlank() ||
             url == "about:blank" ||
@@ -1434,6 +1568,7 @@ class MainActivity : Activity() {
         ) return
 
         try {
+
             val historyPrefs = getSharedPreferences(
                 "nova_browser_history",
                 MODE_PRIVATE
@@ -1454,10 +1589,10 @@ class MainActivity : Activity() {
 
             val updated = JSONArray()
 
-            // إضافة الأحدث أولاً
             updated.put(item)
 
             for (i in 0 until array.length()) {
+
                 val oldItem = array.optJSONObject(i) ?: continue
 
                 if (oldItem.optString("url") != url) {
@@ -1477,6 +1612,7 @@ class MainActivity : Activity() {
     }
 
     private fun showHistory() {
+
         val historyPrefs = getSharedPreferences(
             "nova_browser_history",
             MODE_PRIVATE
@@ -1491,11 +1627,13 @@ class MainActivity : Activity() {
         }
 
         if (array.length() == 0) {
+
             AlertDialog.Builder(this)
                 .setTitle("سجل التصفح")
                 .setMessage("لا توجد مواقع في السجل حتى الآن")
                 .setPositiveButton("إغلاق", null)
                 .show()
+
             return
         }
 
@@ -1503,6 +1641,7 @@ class MainActivity : Activity() {
         val urls = ArrayList<String>()
 
         for (i in 0 until array.length()) {
+
             val item = array.optJSONObject(i) ?: continue
 
             val title = item.optString("title", "موقع")
@@ -1515,16 +1654,19 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("سجل التصفح")
             .setItems(entries.toTypedArray()) { _, which ->
+
                 if (which in urls.indices) {
                     currentWebView?.loadUrl(urls[which])
                         ?: addTab(urls[which])
                 }
             }
             .setNeutralButton("مسح السجل") { _, _ ->
+
                 AlertDialog.Builder(this)
                     .setTitle("مسح السجل")
-                    .setMessage("هل تريد حذف سجل التصفح بالكامل؟")
+                    .setMessage("هل تريد حذف سجل التصفح بالكامل?")
                     .setPositiveButton("مسح") { _, _ ->
+
                         historyPrefs.edit()
                             .remove("history")
                             .apply()
@@ -1543,13 +1685,17 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // التطبيقات والمواقع
+    // APPS / WEBSITES
     // =====================================================
 
-    private val AUTOMATION_URL = "https://fcms.cbl.gov.ly/"
-    private val AUTOMATION_COMPANY = "علو الشواهق"
+    private val AUTOMATION_URL =
+        "https://fcms.cbl.gov.ly/"
+
+    private val AUTOMATION_COMPANY =
+        "علو الشواهق"
 
     private fun showApps() {
+
         val apps = arrayOf(
             "Google",
             "YouTube",
@@ -1567,6 +1713,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("التطبيقات والمواقع")
             .setItems(apps) { _, which ->
+
                 if (which in urls.indices) {
                     currentWebView?.loadUrl(urls[which])
                         ?: addTab(urls[which])
@@ -1577,10 +1724,11 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // القائمة الرئيسية
+    // MAIN MENU
     // =====================================================
 
     private fun showMenu() {
+
         val options = arrayOf(
             "تبويب جديد",
             "الصفحة الرئيسية",
@@ -1595,21 +1743,15 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("NOVA BROWSER")
             .setItems(options) { _, which ->
+
                 when (which) {
                     0 -> addTab()
-
                     1 -> loadHomePage()
-
                     2 -> showHistory()
-
                     3 -> showApps()
-
                     4 -> currentWebView?.reload()
-
                     5 -> showTabs()
-
                     6 -> startAutomation()
-
                     7 -> stopAllAutomation()
                 }
             }
@@ -1618,19 +1760,23 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // إدارة التبويبات
+    // TAB MANAGEMENT
     // =====================================================
 
     private fun showTabs() {
+
         if (tabs.isEmpty()) {
             addTab()
             return
         }
 
         val labels = tabs.mapIndexed { index, tab ->
-            val selected = if (index == selectedTabIndex) " ✓" else ""
+
+            val selected =
+                if (index == selectedTabIndex) " ✓" else ""
 
             "${tab.title.ifBlank { "صفحة جديدة" }}$selected"
+
         }.toTypedArray()
 
         AlertDialog.Builder(this)
@@ -1649,16 +1795,26 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // أتمتة FCMS
+    // FCMS AUTOMATION
     // =====================================================
 
-    private val automationHandler = Handler(Looper.getMainLooper())
+    private val automationHandler =
+        Handler(Looper.getMainLooper())
 
-    private val automationJobs = mutableMapOf<Int, Runnable>()
-    private val automationStages = mutableMapOf<Int, Int>()
-    private val automationStageAttempts = mutableMapOf<Int, Int>()
-    private val automationRecoveryAttempts = mutableMapOf<Int, Int>()
-    private val automationWaitingList = mutableSetOf<Int>()
+    private val automationJobs =
+        mutableMapOf<Int, Runnable>()
+
+    private val automationStages =
+        mutableMapOf<Int, Int>()
+
+    private val automationStageAttempts =
+        mutableMapOf<Int, Int>()
+
+    private val automationRecoveryAttempts =
+        mutableMapOf<Int, Int>()
+
+    private val automationWaitingList =
+        mutableSetOf<Int>()
 
     private val AUTOMATION_INTERVAL = 1000L
     private val WAITING_LIST_INTERVAL = 1000L
@@ -1667,6 +1823,7 @@ class MainActivity : Activity() {
     private val MAX_RELOAD_ATTEMPTS = 3
 
     private fun startAutomation() {
+
         val webView = currentWebView
 
         if (webView == null) {
@@ -1675,11 +1832,13 @@ class MainActivity : Activity() {
         }
 
         if (automationRunning) {
+
             Toast.makeText(
                 this,
                 "الأتمتة تعمل بالفعل",
                 Toast.LENGTH_SHORT
             ).show()
+
             return
         }
 
@@ -1696,7 +1855,9 @@ class MainActivity : Activity() {
         val tabId = currentTab?.id ?: return
 
         val job = object : Runnable {
+
             override fun run() {
+
                 if (!automationRunning) return
 
                 runAutomationStep(tabId)
@@ -1719,6 +1880,7 @@ class MainActivity : Activity() {
     }
 
     private fun runAutomationStep(tabId: Int) {
+
         val tab = tabs.firstOrNull {
             it.id == tabId
         } ?: return
@@ -1740,8 +1902,10 @@ class MainActivity : Activity() {
             if (!automationRunning) return@evaluateJavascript
 
             try {
+
                 val decoded = org.json.JSONTokener(result)
-                    .nextValue() as? String ?: return@evaluateJavascript
+                    .nextValue() as? String
+                    ?: return@evaluateJavascript
 
                 val page = JSONObject(decoded)
 
@@ -1749,7 +1913,8 @@ class MainActivity : Activity() {
                 val title = page.optString("title")
                 val text = page.optString("text")
 
-                val pageContent = "$title $text".lowercase()
+                val pageContent =
+                    "$title $text".lowercase()
 
                 val verificationRequired =
                     pageContent.contains("captcha") ||
@@ -1760,14 +1925,16 @@ class MainActivity : Activity() {
                     pageContent.contains("تأكيد")
 
                 if (verificationRequired) {
+
                     stopAllAutomation(false)
 
                     runOnUiThread {
+
                         AlertDialog.Builder(this)
                             .setTitle("يلزم تدخل يدوي")
                             .setMessage(
                                 "الموقع يتطلب تحققاً أو تأكيداً. " +
-                                "أوقفت الأتمتة، ويمكنك متابعة الخطوات بنفسك."
+                                    "أوقفت الأتمتة، ويمكنك متابعة الخطوات بنفسك."
                             )
                             .setPositiveButton("حسناً", null)
                             .show()
@@ -1777,12 +1944,15 @@ class MainActivity : Activity() {
                 }
 
                 tab.url = url
-                tab.title = title.ifBlank { tab.title }
+                tab.title = title.ifBlank {
+                    tab.title
+                }
 
                 updateTabLabel(tab)
                 saveTabs()
 
             } catch (e: Exception) {
+
                 Log.e(
                     "NOVA_BROWSER",
                     "Automation read error",
@@ -1795,6 +1965,7 @@ class MainActivity : Activity() {
     private fun stopAllAutomation(
         showMessage: Boolean = true
     ) {
+
         automationRunning = false
 
         automationJobs.values.forEach { job ->
@@ -1808,6 +1979,7 @@ class MainActivity : Activity() {
         automationWaitingList.clear()
 
         if (showMessage) {
+
             Toast.makeText(
                 this,
                 "تم إيقاف الأتمتة",
@@ -1817,18 +1989,19 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // دورة حياة التطبيق
+    // ACTIVITY LIFECYCLE
     // =====================================================
 
     override fun onPause() {
-        saveTabs()
 
+        saveTabs()
         currentWebView?.onPause()
 
         super.onPause()
     }
 
     override fun onResume() {
+
         super.onResume()
 
         if (
@@ -1840,18 +2013,22 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+
         currentWebView?.onPause()
 
         super.onStop()
     }
 
     override fun onDestroy() {
+
         stopAllAutomation(false)
 
         automationHandler.removeCallbacksAndMessages(null)
 
         tabs.forEach { tab ->
+
             try {
+
                 (tab.webView.parent as? ViewGroup)
                     ?.removeView(tab.webView)
 
@@ -1859,6 +2036,7 @@ class MainActivity : Activity() {
                 tab.webView.destroy()
 
             } catch (e: Exception) {
+
                 Log.e(
                     "NOVA_BROWSER",
                     "Destroy WebView error",
@@ -1874,14 +2052,16 @@ class MainActivity : Activity() {
     }
 
     // =====================================================
-    // زر الرجوع
+    // BACK BUTTON
     // =====================================================
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+
         val webView = currentWebView
 
         when {
+
             webView?.canGoBack() == true -> {
                 webView.goBack()
             }
