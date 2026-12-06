@@ -1,3 +1,4 @@
+
 package com.nova.browser
 
 import android.app.Activity
@@ -11,7 +12,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 
@@ -255,6 +255,8 @@ class AdminActivity : Activity() {
             val client = GoogleSignIn.getClient(this, options)
 
             client.signOut().addOnCompleteListener {
+                if (isFinishing || isDestroyed) return@addOnCompleteListener
+
                 startActivityForResult(
                     client.signInIntent,
                     REQUEST_GOOGLE_SIGN_IN
@@ -304,6 +306,8 @@ class AdminActivity : Activity() {
             auth.signInWithCredential(credential)
                 .addOnCompleteListener { result ->
 
+                    if (isFinishing || isDestroyed) return@addOnCompleteListener
+
                     if (!result.isSuccessful) {
                         showMessage(
                             "خطأ Firebase: ${result.exception?.message}"
@@ -336,7 +340,7 @@ class AdminActivity : Activity() {
 
         } catch (e: ApiException) {
             showMessage(
-                "خطأ Google رقم ${e.statusCode}: ${e.status.message}"
+                "خطأ Google رقم ${e.statusCode}: ${e.status.statusMessage}"
             )
         } catch (e: Exception) {
             showMessage("خطأ: ${e.message}")
@@ -523,7 +527,9 @@ class AdminActivity : Activity() {
             GoogleSignIn.getClient(this, options)
                 .signOut()
                 .addOnCompleteListener {
-                    showLoginScreen()
+                    if (!isFinishing && !isDestroyed) {
+                        showLoginScreen()
+                    }
                 }
         }
 
@@ -1034,6 +1040,8 @@ class AdminActivity : Activity() {
     // MESSAGE
 
     private fun showMessage(message: String) {
+        if (isFinishing || isDestroyed) return
+
         Toast.makeText(
             this,
             message,
