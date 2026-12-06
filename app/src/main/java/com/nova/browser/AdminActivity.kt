@@ -28,7 +28,6 @@ import com.google.firebase.firestore.DocumentSnapshot
 
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 class AdminActivity : Activity() {
@@ -62,10 +61,6 @@ class AdminActivity : Activity() {
         private const val ADMIN_EMAIL = "am9086586@gmail.com"
     }
 
-    // =====================================================
-    // APP START
-    // =====================================================
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -75,7 +70,7 @@ class AdminActivity : Activity() {
 
         if (
             user != null &&
-            user.email == ADMIN_EMAIL &&
+            user.email.equals(ADMIN_EMAIL, ignoreCase = true) &&
             user.isEmailVerified
         ) {
             showAdminScreen()
@@ -151,9 +146,7 @@ class AdminActivity : Activity() {
         }
     }
 
-    // =====================================================
     // LOGIN SCREEN
-    // =====================================================
 
     private fun showLoginScreen() {
         codesListener?.remove()
@@ -187,11 +180,7 @@ class AdminActivity : Activity() {
         )
 
         root.addView(
-            makeText(
-                "لوحة التحكم والإدارة",
-                15f,
-                mutedColor
-            )
+            makeText("لوحة التحكم والإدارة", 15f, mutedColor)
         )
 
         val card = LinearLayout(this).apply {
@@ -202,12 +191,7 @@ class AdminActivity : Activity() {
         }
 
         card.addView(
-            makeText(
-                "تسجيل دخول المسؤول",
-                19f,
-                Color.WHITE,
-                true
-            )
+            makeText("تسجيل دخول المسؤول", 19f, Color.WHITE, true)
         )
 
         card.addView(
@@ -256,9 +240,7 @@ class AdminActivity : Activity() {
         setContentView(root)
     }
 
-    // =====================================================
     // GOOGLE LOGIN
-    // =====================================================
 
     private fun startGoogleLogin() {
         try {
@@ -295,8 +277,10 @@ class AdminActivity : Activity() {
 
         if (requestCode != REQUEST_GOOGLE_SIGN_IN) return
 
-        if (resultCode != RESULT_OK || data == null) {
-            showMessage("لم يكتمل تسجيل الدخول")
+        if (data == null) {
+            showMessage(
+                "لم تصل بيانات Google. رمز النتيجة: $resultCode"
+            )
             return
         }
 
@@ -305,10 +289,13 @@ class AdminActivity : Activity() {
                 GoogleSignIn.getSignedInAccountFromIntent(data)
 
             val account = task.getResult(ApiException::class.java)
+
             val idToken = account.idToken
 
             if (idToken.isNullOrBlank()) {
-                showMessage("رمز Google فارغ")
+                showMessage(
+                    "رمز Google فارغ. راجع إعدادات OAuth"
+                )
                 return
             }
 
@@ -328,27 +315,36 @@ class AdminActivity : Activity() {
                     val user = auth.currentUser
 
                     if (
-                        user?.email == ADMIN_EMAIL &&
-                        user.isEmailVerified
+                        user?.email.equals(
+                            ADMIN_EMAIL,
+                            ignoreCase = true
+                        ) &&
+                        user?.isEmailVerified == true
                     ) {
                         showAdminScreen()
                     } else {
+                        val email = user?.email ?: "غير معروف"
+
                         auth.signOut()
-                        showMessage("هذا الحساب غير مصرح له")
+
+                        showMessage(
+                            "هذا الحساب غير مصرح له: $email"
+                        )
+
                         showLoginScreen()
                     }
                 }
 
         } catch (e: ApiException) {
-            showMessage("خطأ Google رقم ${e.statusCode}")
+            showMessage(
+                "خطأ Google رقم ${e.statusCode}: ${e.status.message}"
+            )
         } catch (e: Exception) {
             showMessage("خطأ: ${e.message}")
         }
     }
 
-    // =====================================================
     // ADMIN SCREEN
-    // =====================================================
 
     private fun showAdminScreen() {
         codesListener?.remove()
@@ -449,7 +445,6 @@ class AdminActivity : Activity() {
             orientation = LinearLayout.VERTICAL
         }
 
-        // رموز الدخول
         content.addView(
             makeText(
                 "قائمة رموز الدخول",
@@ -466,7 +461,6 @@ class AdminActivity : Activity() {
 
         content.addView(codesContainer)
 
-        // الأجهزة
         content.addView(
             makeText(
                 "الأجهزة وآخر دخول",
@@ -550,9 +544,7 @@ class AdminActivity : Activity() {
         loadDevices()
     }
 
-    // =====================================================
     // STATISTICS
-    // =====================================================
 
     private fun addStatCard(
         title: String,
@@ -566,13 +558,8 @@ class AdminActivity : Activity() {
             setPadding(dp(5), dp(8), dp(5), dp(8))
         }
 
-        card.addView(
-            makeText(number, 23f, color, true)
-        )
-
-        card.addView(
-            makeText(title, 12f, mutedColor)
-        )
+        card.addView(makeText(number, 23f, color, true))
+        card.addView(makeText(title, 12f, mutedColor))
 
         statsContainer.addView(
             card,
@@ -594,9 +581,7 @@ class AdminActivity : Activity() {
         addStatCard("معطّل", inactive.toString(), redColor)
     }
 
-    // =====================================================
     // GENERATE CODE
-    // =====================================================
 
     private fun generateAccessCode(): String {
         val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -608,9 +593,7 @@ class AdminActivity : Activity() {
         return "NOVA-$value"
     }
 
-    // =====================================================
     // CREATE ACCESS CODE
-    // =====================================================
 
     private fun createAccessCode() {
         val nameInput = EditText(this).apply {
@@ -679,9 +662,7 @@ class AdminActivity : Activity() {
         dialog.show()
     }
 
-    // =====================================================
     // LOAD ACCESS CODES
-    // =====================================================
 
     private fun loadAccessCodes() {
         codesListener?.remove()
@@ -708,13 +689,8 @@ class AdminActivity : Activity() {
 
                 val inactiveCount = total - activeCount
 
-                updateStats(
-                    total,
-                    activeCount,
-                    inactiveCount
-                )
+                updateStats(total, activeCount, inactiveCount)
 
-                // تحديث حالة كل رمز لاستخدامها في قسم الأجهزة
                 codeStatusMap = snapshot.documents.associate {
                     document ->
                     document.id to (
@@ -722,7 +698,6 @@ class AdminActivity : Activity() {
                     )
                 }
 
-                // تحديث حالة الأجهزة عند تغير الرموز
                 renderDeviceRows()
 
                 if (snapshot.isEmpty) {
@@ -745,8 +720,7 @@ class AdminActivity : Activity() {
                         ?: document.id
 
                     val personName =
-                        document.getString("personName")
-                            ?: "بدون اسم"
+                        document.getString("personName") ?: "بدون اسم"
 
                     val active =
                         document.getBoolean("active") == true
@@ -761,9 +735,7 @@ class AdminActivity : Activity() {
             }
     }
 
-    // =====================================================
     // ACCESS CODE CARD
-    // =====================================================
 
     private fun addCodeRow(
         documentId: String,
@@ -792,25 +764,25 @@ class AdminActivity : Activity() {
             )
         )
 
-        val codeText = makeText(
-            code,
-            15f,
-            lightPurple,
-            true,
-            Gravity.START
+        card.addView(
+            makeText(
+                code,
+                15f,
+                lightPurple,
+                true,
+                Gravity.START
+            )
         )
 
-        card.addView(codeText)
-
-        val status = makeText(
-            if (active) "● مفعّل" else "● معطّل",
-            13f,
-            if (active) greenColor else redColor,
-            true,
-            Gravity.START
+        card.addView(
+            makeText(
+                if (active) "● مفعّل" else "● معطّل",
+                13f,
+                if (active) greenColor else redColor,
+                true,
+                Gravity.START
+            )
         )
-
-        card.addView(status)
 
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -904,9 +876,7 @@ class AdminActivity : Activity() {
         )
     }
 
-    // =====================================================
     // LOAD DEVICES
-    // =====================================================
 
     private fun loadDevices() {
         devicesListener?.remove()
@@ -929,9 +899,7 @@ class AdminActivity : Activity() {
             }
     }
 
-    // =====================================================
     // RENDER DEVICE LIST
-    // =====================================================
 
     private fun renderDeviceRows() {
 
@@ -999,12 +967,7 @@ class AdminActivity : Activity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(14), dp(13), dp(14), dp(13))
-                background = rounded(
-                    cardColor,
-                    17,
-                    purple,
-                    1
-                )
+                background = rounded(cardColor, 17, purple, 1)
             }
 
             card.addView(
@@ -1069,9 +1032,7 @@ class AdminActivity : Activity() {
         }
     }
 
-    // =====================================================
     // MESSAGE
-    // =====================================================
 
     private fun showMessage(message: String) {
         Toast.makeText(
@@ -1081,9 +1042,7 @@ class AdminActivity : Activity() {
         ).show()
     }
 
-    // =====================================================
     // CLEANUP
-    // =====================================================
 
     override fun onDestroy() {
         codesListener?.remove()
