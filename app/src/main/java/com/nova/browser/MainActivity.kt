@@ -3,6 +3,9 @@ package com.nova.browser
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -93,11 +96,15 @@ class MainActivity : Activity() {
     private val automationStages = mutableMapOf<Int, Int>()
     private val automationStageAttempts = mutableMapOf<Int, Int>()
 
+    // عدد محاولات معالجة الصفحة الغريبة
+    private val automationRecoveryAttempts = mutableMapOf<Int, Int>()
+
     private val AUTOMATION_URL = "https://fcms.cbl.gov.ly/"
     private val AUTOMATION_COMPANY = "علو الشواهق"
 
     private val AUTOMATION_INTERVAL = 2000L
     private val MAX_STAGE_ATTEMPTS = 25
+    private val MAX_RELOAD_ATTEMPTS = 3
 
     // =====================================================
     // APP START
@@ -868,7 +875,7 @@ class MainActivity : Activity() {
         }
 
         // زر الأتمتة العائم
-        automationButton = makeButton("🤖") {
+        val floatingButton = makeButton("🤖") {
             showAutomationMenu()
         }.apply {
             textSize = 23f
@@ -881,8 +888,10 @@ class MainActivity : Activity() {
             elevation = dp(10).toFloat()
         }
 
+        automationButton = floatingButton
+
         browserArea.addView(
-            automationButton,
+            floatingButton,
             FrameLayout.LayoutParams(
                 dp(58),
                 dp(58),
@@ -1074,7 +1083,6 @@ class MainActivity : Activity() {
             )
         )
 
-        // إبقاء زر الأتمتة فوق صفحة الويب
         automationButton?.bringToFront()
 
         if (selectAfterCreate) {
@@ -1579,6 +1587,8 @@ class MainActivity : Activity() {
     }
 
     private fun showAutomationMessage(message: String) {
+        if (isFinishing || isDestroyed) return
+
         Toast.makeText(
             this,
             message,
@@ -1594,18 +1604,30 @@ class MainActivity : Activity() {
 
         if (!tabs.contains(tab)) return
 
+        val url = tab.webView.url.orEmpty()
+
+        // لا تشغّل الأتمتة في موقع آخر
+        if (
+            url.isNotBlank() &&
+            !url.contains("fcms.cbl.gov.ly") &&
+            !url.startsWith("https://nova.local")
+        ) {
+            showAutomationMessage(
+                "سيتم فتح موقع المصرف المركزي في هذا التبويب"
+            )
+        }
+
         stopAutomation(tab, null)
 
         automationStages[tab.id] = 0
         automationStageAttempts[tab.id] = 0
+        automationRecoveryAttempts[tab.id] = 0
 
         showAutomationMessage(
             "بدأت الأتمتة في التبويب ${tab.id}"
         )
 
-        val currentUrl = tab.webView.url.orEmpty()
-
-        if (!currentUrl.contains("fcms.cbl.gov.ly")) {
+        if (!url.contains("fcms.cbl.gov.ly")) {
             tab.webView.loadUrl(AUTOMATION_URL)
         }
 
@@ -1654,6 +1676,18 @@ class MainActivity : Activity() {
             return
         }
 
+        val currentUrl = tab.webView.url.orEmpty()
+
+        if (
+            !currentUrl.contains("fcms.cbl.gov.ly")
+        ) {
+            stopAutomation(
+                tab,
+                "خرج التبويب من موقع المصرف المركزي. تم إيقاف الأتمتة."
+            )
+            return
+        }
+
         tab.webView.evaluateJavascript(
             buildAutomationScript(stage)
         ) { result ->
@@ -1662,10 +1696,15 @@ class MainActivity : Activity() {
                 return@evaluateJavascript
             }
 
-            val status = result
-                ?.trim()
-                ?.removeSurrounding("\"")
-                ?: "ERROR"
+            val status = try {
+                val parsed = result
+                    ?.trim()
+                    ?.let { org.json.JSONTokener(it).nextValue() }
+
+                parsed?.toString() ?: "ERROR"
+            } catch (_: Exception) {
+                "ERROR"
+            }
 
             handleAutomationResult(tab, stage, status)
         }
@@ -1712,32 +1751,45 @@ class MainActivity : Activity() {
                         );
                     }
 
+                    const bodyText = clean(
+                        document.body ? document.body.innerText : ""
+                    );
+
                     const allVisible = Array.from(
                         document.querySelectorAll(
                             'button, a, [role="button"], [role="option"], input[type="button"], input[type="submit"]'
                         )
                     ).filter(visible);
 
-                    // اكتشاف اختبارات الحماية والتوقف عندها.
+                    // اكتشاف اختبارات الحماية والتوقف عندها
                     const securityChallenge =
                         document.querySelector(
-                            'iframe[src*="captcha"], iframe[src*="recaptcha"], .g-recaptcha, [data-sitekey]'
+                            'iframe[src*="captcha"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, [data-sitekey]'
                         ) ||
-                        /captcha|تحقق أنك لست روبوت|لست روبوتاً/i.test(
-                            document.body ? document.body.innerText : ""
+                        /captcha|recaptcha|hcaptcha|تحقق أنك لست روبوت|لست روبوتاً/i.test(
+                            bodyText
                         );
 
                     if (securityChallenge) {
                         return "SECURITY_CHALLENGE";
                     }
 
-                    // لا يتم النقر على تأكيد الحجز إطلاقاً.
+                    // لا يتم النقر على تأكيد الحجز مطلقاً
                     const confirmation = allVisible.some(function(element) {
                         return label(element).includes("تأكيد الحجز");
-                    });
+                    }) || bodyText.includes("تأكيد الحجز");
 
                     if (confirmation) {
                         return "CONFIRMATION";
+                    }
+
+                    // التأكد من أن الصفحة تحتوي على عناصر معروفة
+                    const knownPage =
+                        /عرض الطلب|اختيار الشركة|علو الشواهق|تأكيد الحجز|حجز|الشركة|طلب|تسجيل الدخول|دخول/i
+                        .test(bodyText);
+
+                    if (!knownPage) {
+                        return "UNKNOWN_PAGE";
                     }
 
                     function clickExactOrContains(target) {
@@ -1747,6 +1799,11 @@ class MainActivity : Activity() {
                         });
 
                         if (!found) return false;
+
+                        // حماية إضافية: لا تنقر على تأكيد الحجز
+                        if (label(found).includes("تأكيد الحجز")) {
+                            return false;
+                        }
 
                         found.click();
                         return true;
@@ -1779,20 +1836,16 @@ class MainActivity : Activity() {
                             )
                         ).filter(visible);
 
-                        // اختيار أصغر عنصر يحمل النص المطابق بالضبط
-                        // لتقليل احتمال النقر على حاوية كبيرة.
                         const matches = candidates.filter(function(element) {
                             return clean(element.innerText) === company;
                         });
 
                         matches.sort(function(a, b) {
-                            return (
-                                a.getBoundingClientRect().width *
-                                a.getBoundingClientRect().height
-                            ) - (
-                                b.getBoundingClientRect().width *
-                                b.getBoundingClientRect().height
-                            );
+                            const ar = a.getBoundingClientRect();
+                            const br = b.getBoundingClientRect();
+
+                            return (ar.width * ar.height) -
+                                   (br.width * br.height);
                         });
 
                         return matches.length ? matches[0] : null;
@@ -1868,6 +1921,11 @@ class MainActivity : Activity() {
 
         if (!automationStages.containsKey(tab.id)) return
 
+        // إذا عادت الصفحة إلى وضع معروف، نصفر عداد التعافي
+        if (status != "UNKNOWN_PAGE") {
+            automationRecoveryAttempts[tab.id] = 0
+        }
+
         when (status) {
 
             "SECURITY_CHALLENGE" -> {
@@ -1882,6 +1940,53 @@ class MainActivity : Activity() {
                 stopAutomation(
                     tab,
                     "ظهر تأكيد الحجز. توقفت الأتمتة؛ راجع البيانات وأكمل يدوياً."
+                )
+                return
+            }
+
+            "UNKNOWN_PAGE" -> {
+
+                val recovery =
+                    automationRecoveryAttempts[tab.id] ?: 0
+
+                // محاولة الرجوع مرة واحدة فقط
+                if (recovery == 0 && tab.webView.canGoBack()) {
+
+                    automationRecoveryAttempts[tab.id] = 1
+
+                    showAutomationMessage(
+                        "صفحة غير متوقعة، جارٍ الرجوع..."
+                    )
+
+                    tab.webView.goBack()
+                    scheduleAutomation(tab, 3500L)
+                    return
+                }
+
+                // بعد الرجوع: 3 محاولات تحديث كحد أقصى
+                val reloadNumber = when {
+                    recovery == 0 -> 1
+                    recovery in 1..3 -> recovery
+                    else -> 4
+                }
+
+                if (reloadNumber <= MAX_RELOAD_ATTEMPTS) {
+
+                    automationRecoveryAttempts[tab.id] =
+                        reloadNumber + 1
+
+                    showAutomationMessage(
+                        "صفحة غير متوقعة، محاولة تحديث $reloadNumber من $MAX_RELOAD_ATTEMPTS"
+                    )
+
+                    tab.webView.reload()
+                    scheduleAutomation(tab, 4000L)
+                    return
+                }
+
+                stopAutomation(
+                    tab,
+                    "تعذر الوصول إلى الصفحة المطلوبة بعد الرجوع والتحديث."
                 )
                 return
             }
@@ -1930,6 +2035,10 @@ class MainActivity : Activity() {
         scheduleAutomation(tab)
     }
 
+    // =====================================================
+    // AUTOMATION STOP
+    // =====================================================
+
     private fun stopAutomation(
         tab: BrowserTab,
         message: String?
@@ -1942,13 +2051,14 @@ class MainActivity : Activity() {
         automationJobs.remove(tab.id)
         automationStages.remove(tab.id)
         automationStageAttempts.remove(tab.id)
+        automationRecoveryAttempts.remove(tab.id)
 
         if (!message.isNullOrBlank()) {
             showAutomationMessage(message)
         }
     }
 
-    private fun stopAllAutomation() {
+    private fun stopAllAutomation(showMessage: Boolean = true) {
 
         val activeIds = automationStages.keys.toList()
 
@@ -1961,11 +2071,14 @@ class MainActivity : Activity() {
             automationJobs.remove(id)
             automationStages.remove(id)
             automationStageAttempts.remove(id)
+            automationRecoveryAttempts.remove(id)
         }
 
-        showAutomationMessage(
-            "تم إيقاف الأتمتة في جميع التبويبات"
-        )
+        if (showMessage) {
+            showAutomationMessage(
+                "تم إيقاف الأتمتة في جميع التبويبات"
+            )
+        }
     }
 
     // =====================================================
@@ -2036,7 +2149,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
 
-        stopAllAutomation()
+        stopAllAutomation(false)
         saveTabs()
 
         tabs.forEach {
