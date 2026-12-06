@@ -1,5 +1,4 @@
-
-package com.nova.browser
+package com.nova.package
 
 import android.app.Activity
 import android.app.AlertDialog
