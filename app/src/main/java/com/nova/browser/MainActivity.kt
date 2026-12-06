@@ -1,4 +1,3 @@
-
 package com.nova.browser
 
 import android.app.Activity
@@ -29,9 +28,8 @@ import android.util.Log
 import kotlin.math.abs
 
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.Source
-import com.google.firebase.firestore.FieldValue
+import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.functions.FirebaseFunctionsException
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -82,8 +80,8 @@ class MainActivity : Activity() {
         FirebaseAuth.getInstance()
     }
 
-    private val firestore by lazy {
-        FirebaseFirestore.getInstance()
+    private val functions by lazy {
+        FirebaseFunctions.getInstance("europe-west1")
     }
 
     // =====================================================
@@ -96,7 +94,6 @@ class MainActivity : Activity() {
     private val automationStages = mutableMapOf<Int, Int>()
     private val automationStageAttempts = mutableMapOf<Int, Int>()
 
-    // عدد محاولات معالجة الصفحة الغريبة
     private val automationRecoveryAttempts = mutableMapOf<Int, Int>()
 
     private val AUTOMATION_URL = "https://fcms.cbl.gov.ly/"
@@ -330,7 +327,7 @@ class MainActivity : Activity() {
     private fun showGuestCodeDialog() {
 
         val codeInput = EditText(this).apply {
-            hint = "NOVA-XXXXXXXXXX"
+            hint = "رمز NOVA (24 خانة)"
             textSize = 16f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
@@ -373,8 +370,8 @@ class MainActivity : Activity() {
                     .trim()
                     .uppercase()
 
-                if (code.isBlank()) {
-                    codeInput.error = "أدخل رمز الدخول"
+                if (!code.matches(Regex("^[A-F0-9]{24}$"))) {
+                    codeInput.error = "الرمز يجب أن يتكون من 24 خانة"
                     return@setOnClickListener
                 }
 
@@ -407,50 +404,47 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun recordDeviceLogin(
+    /**
+     * تفعيل الرمز عن طريق Cloud Function فقط.
+     * لا توجد قراءة أو كتابة مباشرة إلى accessCodes من التطبيق.
+     */
+    private fun activateGuestCode(
         code: String,
-        personName: String
-    ) {
-        val user = firebaseAuth.currentUser ?: return
-
-        val deviceName =
-            "${Build.MANUFACTURER} ${Build.MODEL}".take(100)
-
-        val deviceData = hashMapOf(
-            "code" to code,
-            "personName" to personName,
-            "deviceName" to deviceName,
-            "lastLoginAt" to FieldValue.serverTimestamp()
-        )
-
-        firestore.collection("devices")
-            .document(user.uid)
-            .set(deviceData)
-            .addOnFailureListener { error ->
-                Log.e(
-                    "NOVA_DEVICE",
-                    "Failed to save login: ${error.message}"
-                )
-            }
-    }
-
-    private fun verifyGuestCode(
-        code: String,
-        result: (Boolean, String) -> Unit
+        result: (Boolean, String, Boolean) -> Unit
     ) {
 
-        fun checkCode() {
-            firestore.collection("access_codes")
-                .document(code)
-                .get(Source.SERVER)
-                .addOnSuccessListener { document ->
+        if (!code.matches(Regex("^[A-F0-9]{24}$"))) {
+            result(
+                false,
+                "رمز الدخول غير صحيح",
+                false
+            )
+            return
+        }
 
-                    val isActive =
-                        document.getBoolean("active") == true
+        fun callActivation() {
 
-                    if (document.exists() && isActive) {
+            val deviceName =
+                "${Build.MANUFACTURER} ${Build.MODEL}".take(100)
+
+            val data = hashMapOf(
+                "code" to code,
+                "deviceName" to deviceName
+            )
+
+            functions
+                .getHttpsCallable("activateCode")
+                .call(data)
+                .addOnSuccessListener { task ->
+
+                    val response = task.data as? Map<*, *>
+
+                    val success =
+                        response?.get("success") != false
+
+                    if (success) {
                         val personName =
-                            document.getString("personName")
+                            response?.get("personName") as? String
                                 ?: "ضيف NOVA"
 
                         Toast.makeText(
@@ -459,86 +453,148 @@ class MainActivity : Activity() {
                             Toast.LENGTH_LONG
                         ).show()
 
-                        recordDeviceLogin(code, personName)
-                        result(true, "تم التحقق")
+                        result(
+                            true,
+                            "تم التحقق بنجاح",
+                            false
+                        )
                     } else {
+                        val message =
+                            response?.get("message") as? String
+                                ?: "الرمز غير صحيح أو تم تعطيله"
+
                         result(
                             false,
-                            "الرمز غير صحيح أو تم تعطيله"
+                            message,
+                            false
                         )
                     }
                 }
-                .addOnFailureListener {
+                .addOnFailureListener { error ->
+
+                    val retryable: Boolean
+                    val message: String
+
+                    if (error is FirebaseFunctionsException) {
+
+                        retryable = when (error.code) {
+                            FirebaseFunctionsException.Code.UNAVAILABLE,
+                            FirebaseFunctionsException.Code.DEADLINE_EXCEEDED,
+                            FirebaseFunctionsException.Code.INTERNAL,
+                            FirebaseFunctionsException.Code.UNKNOWN -> true
+
+                            else -> false
+                        }
+
+                        message = when (error.code) {
+
+                            FirebaseFunctionsException.Code.UNAUTHENTICATED ->
+                                "تعذر التحقق من هوية الجهاز"
+
+                            FirebaseFunctionsException.Code.PERMISSION_DENIED ->
+                                "هذا الرمز مرتبط بجهاز آخر أو غير مسموح باستخدامه"
+
+                            FirebaseFunctionsException.Code.NOT_FOUND ->
+                                "الرمز غير موجود"
+
+                            FirebaseFunctionsException.Code.FAILED_PRECONDITION ->
+                                "الرمز غير صالح أو التطبيق في وضع الصيانة"
+
+                            FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED ->
+                                "تم تجاوز عدد المحاولات المسموح بها"
+
+                            FirebaseFunctionsException.Code.UNAVAILABLE,
+                            FirebaseFunctionsException.Code.DEADLINE_EXCEEDED ->
+                                "تعذر الاتصال بالخادم. تحقق من الإنترنت"
+
+                            else ->
+                                "حدث خطأ أثناء التحقق من الرمز"
+                        }
+
+                        Log.e(
+                            "NOVA_ACCESS",
+                            "Activation failed: ${error.code}",
+                            error
+                        )
+
+                    } else {
+
+                        retryable = true
+                        message = "تعذر الاتصال بالخادم. تحقق من الإنترنت"
+
+                        Log.e(
+                            "NOVA_ACCESS",
+                            "Activation failed",
+                            error
+                        )
+                    }
+
                     result(
                         false,
-                        "تعذر التحقق من الرمز. تحقق من الإنترنت."
+                        message,
+                        retryable
                     )
                 }
         }
 
         if (firebaseAuth.currentUser != null) {
-            checkCode()
+            callActivation()
         } else {
             firebaseAuth.signInAnonymously()
                 .addOnSuccessListener {
-                    checkCode()
+                    callActivation()
                 }
-                .addOnFailureListener {
+                .addOnFailureListener { error ->
+
+                    Log.e(
+                        "NOVA_ACCESS",
+                        "Anonymous sign-in failed",
+                        error
+                    )
+
                     result(
                         false,
-                        "تعذر تسجيل الدخول. تحقق من الإنترنت وإعدادات Firebase."
+                        "تعذر تسجيل الدخول. تحقق من الإنترنت",
+                        true
                     )
                 }
         }
     }
 
+    private fun verifyGuestCode(
+        code: String,
+        result: (Boolean, String) -> Unit
+    ) {
+        activateGuestCode(code) { success, message, _ ->
+            result(success, message)
+        }
+    }
+
     private fun verifySavedGuestCode(code: String) {
 
-        fun checkCode() {
-            firestore.collection("access_codes")
-                .document(code)
-                .get(Source.SERVER)
-                .addOnSuccessListener { document ->
+        activateGuestCode(code) { success, message, retryable ->
 
-                    val isActive =
-                        document.getBoolean("active") == true
+            if (success) {
+                openBrowser()
+                return@activateGuestCode
+            }
 
-                    if (document.exists() && isActive) {
-                        val personName =
-                            document.getString("personName")
-                                ?: "ضيف NOVA"
+            if (retryable) {
+                showSavedCodeRetryScreen(code)
+                return@activateGuestCode
+            }
 
-                        recordDeviceLogin(code, personName)
-                        openBrowser()
-                    } else {
-                        accessPrefs.edit()
-                            .remove("access_code")
-                            .apply()
+            accessPrefs.edit()
+                .remove("access_code")
+                .apply()
 
-                        showEntryScreen()
+            showEntryScreen()
 
-                        Toast.makeText(
-                            this,
-                            "الرمز محذوف أو معطل، أدخل رمزاً جديداً",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-                .addOnFailureListener {
-                    showSavedCodeRetryScreen(code)
-                }
-        }
-
-        if (firebaseAuth.currentUser != null) {
-            checkCode()
-        } else {
-            firebaseAuth.signInAnonymously()
-                .addOnSuccessListener {
-                    checkCode()
-                }
-                .addOnFailureListener {
-                    showSavedCodeRetryScreen(code)
-                }
+            Toast.makeText(
+                this,
+                message,
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -874,7 +930,6 @@ class MainActivity : Activity() {
             clipChildren = true
         }
 
-        // زر الأتمتة العائم
         val floatingButton = makeButton("🤖") {
             showAutomationMenu()
         }.apply {
@@ -1606,7 +1661,6 @@ class MainActivity : Activity() {
 
         val url = tab.webView.url.orEmpty()
 
-        // لا تشغّل الأتمتة في موقع آخر
         if (
             url.isNotBlank() &&
             !url.contains("fcms.cbl.gov.ly") &&
@@ -1761,7 +1815,7 @@ class MainActivity : Activity() {
                         )
                     ).filter(visible);
 
-                    // اكتشاف اختبارات الحماية والتوقف عندها
+                    // التوقف عند اختبارات الحماية
                     const securityChallenge =
                         document.querySelector(
                             'iframe[src*="captcha"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, [data-sitekey]'
@@ -1774,7 +1828,7 @@ class MainActivity : Activity() {
                         return "SECURITY_CHALLENGE";
                     }
 
-                    // لا يتم النقر على تأكيد الحجز مطلقاً
+                    // التوقف عند ظهور تأكيد الحجز
                     const confirmation = allVisible.some(function(element) {
                         return label(element).includes("تأكيد الحجز");
                     }) || bodyText.includes("تأكيد الحجز");
@@ -1783,7 +1837,6 @@ class MainActivity : Activity() {
                         return "CONFIRMATION";
                     }
 
-                    // التأكد من أن الصفحة تحتوي على عناصر معروفة
                     const knownPage =
                         /عرض الطلب|اختيار الشركة|علو الشواهق|تأكيد الحجز|حجز|الشركة|طلب|تسجيل الدخول|دخول/i
                         .test(bodyText);
@@ -1800,7 +1853,6 @@ class MainActivity : Activity() {
 
                         if (!found) return false;
 
-                        // حماية إضافية: لا تنقر على تأكيد الحجز
                         if (label(found).includes("تأكيد الحجز")) {
                             return false;
                         }
@@ -1921,7 +1973,6 @@ class MainActivity : Activity() {
 
         if (!automationStages.containsKey(tab.id)) return
 
-        // إذا عادت الصفحة إلى وضع معروف، نصفر عداد التعافي
         if (status != "UNKNOWN_PAGE") {
             automationRecoveryAttempts[tab.id] = 0
         }
@@ -1949,7 +2000,6 @@ class MainActivity : Activity() {
                 val recovery =
                     automationRecoveryAttempts[tab.id] ?: 0
 
-                // محاولة الرجوع مرة واحدة فقط
                 if (recovery == 0 && tab.webView.canGoBack()) {
 
                     automationRecoveryAttempts[tab.id] = 1
@@ -1963,7 +2013,6 @@ class MainActivity : Activity() {
                     return
                 }
 
-                // بعد الرجوع: 3 محاولات تحديث كحد أقصى
                 val reloadNumber = when {
                     recovery == 0 -> 1
                     recovery in 1..3 -> recovery
