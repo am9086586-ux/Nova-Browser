@@ -96,10 +96,17 @@ class MainActivity : Activity() {
 
     private val automationRecoveryAttempts = mutableMapOf<Int, Int>()
 
+    // التبويبات التي دخلت وضع الانتظار
+    private val automationWaitingList = mutableSetOf<Int>()
+
     private val AUTOMATION_URL = "https://fcms.cbl.gov.ly/"
     private val AUTOMATION_COMPANY = "علو الشواهق"
 
-    private val AUTOMATION_INTERVAL = 2000L
+    // فحص الصفحة كل ثانية
+    private val AUTOMATION_INTERVAL = 1000L
+
+    private val WAITING_LIST_INTERVAL = 1000L
+
     private val MAX_STAGE_ATTEMPTS = 25
     private val MAX_RELOAD_ATTEMPTS = 3
 
@@ -1717,24 +1724,26 @@ class MainActivity : Activity() {
 
         val stage = automationStages[tab.id] ?: return
 
-        val attempts =
-            (automationStageAttempts[tab.id] ?: 0) + 1
+        // أثناء الانتظار لا نحتسب المحاولات ولا نوقف الأتمتة
+        if (!automationWaitingList.contains(tab.id)) {
 
-        automationStageAttempts[tab.id] = attempts
+            val attempts =
+                (automationStageAttempts[tab.id] ?: 0) + 1
 
-        if (attempts > MAX_STAGE_ATTEMPTS) {
-            stopAutomation(
-                tab,
-                "توقفت الأتمتة: لم تظهر الخطوة المطلوبة. راجع الموقع يدوياً."
-            )
-            return
+            automationStageAttempts[tab.id] = attempts
+
+            if (attempts > MAX_STAGE_ATTEMPTS) {
+                stopAutomation(
+                    tab,
+                    "توقفت الأتمتة: لم تظهر الخطوة المطلوبة. راجع الموقع يدوياً."
+                )
+                return
+            }
         }
 
         val currentUrl = tab.webView.url.orEmpty()
 
-        if (
-            !currentUrl.contains("fcms.cbl.gov.ly")
-        ) {
+        if (!currentUrl.contains("fcms.cbl.gov.ly")) {
             stopAutomation(
                 tab,
                 "خرج التبويب من موقع المصرف المركزي. تم إيقاف الأتمتة."
@@ -1809,13 +1818,10 @@ class MainActivity : Activity() {
                         document.body ? document.body.innerText : ""
                     );
 
-                    const allVisible = Array.from(
-                        document.querySelectorAll(
-                            'button, a, [role="button"], [role="option"], input[type="button"], input[type="submit"]'
-                        )
-                    ).filter(visible);
+                    // =================================================
+                    // SECURITY CHALLENGE
+                    // =================================================
 
-                    // التوقف عند اختبارات الحماية
                     const securityChallenge =
                         document.querySelector(
                             'iframe[src*="captcha"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, [data-sitekey]'
@@ -1828,7 +1834,32 @@ class MainActivity : Activity() {
                         return "SECURITY_CHALLENGE";
                     }
 
-                    // التوقف عند ظهور تأكيد الحجز
+                    // =================================================
+                    // WAITING LIST DETECTION
+                    // يجب فحصها قبل أي خطوة أخرى
+                    // =================================================
+
+                    const waitingListPattern =
+                        /أنت\s*الآن\s*مسجل\s*في\s*قائمة\s*الانتظار|انت\s*الان\s*مسجل\s*في\s*قائمة\s*الانتظار|مسجل\s*في\s*قائمة\s*الانتظار|قائمة\s*الانتظار|you\s*are\s*now\s*registered\s*in\s*the\s*waiting\s*list|registered\s*in\s*the\s*waiting\s*list|waiting\s*list/i;
+
+                    if (waitingListPattern.test(bodyText)) {
+                        return "WAITING_LIST";
+                    }
+
+                    // =================================================
+                    // VISIBLE ELEMENTS
+                    // =================================================
+
+                    const allVisible = Array.from(
+                        document.querySelectorAll(
+                            'button, a, [role="button"], [role="option"], input[type="button"], input[type="submit"]'
+                        )
+                    ).filter(visible);
+
+                    // =================================================
+                    // CONFIRMATION DETECTION
+                    // =================================================
+
                     const confirmation = allVisible.some(function(element) {
                         return label(element).includes("تأكيد الحجز");
                     }) || bodyText.includes("تأكيد الحجز");
@@ -1903,6 +1934,10 @@ class MainActivity : Activity() {
                         return matches.length ? matches[0] : null;
                     }
 
+                    // =================================================
+                    // AUTOMATION STAGES
+                    // =================================================
+
                     if (stage === 0) {
                         return clickExactOrContains("عرض الطلب")
                             ? "REQUEST_OPENED"
@@ -1972,6 +2007,42 @@ class MainActivity : Activity() {
     ) {
 
         if (!automationStages.containsKey(tab.id)) return
+
+        // =====================================================
+        // WAITING LIST MODE
+        // =====================================================
+
+        if (status == "WAITING_LIST") {
+
+            val firstDetection =
+                automationWaitingList.add(tab.id)
+
+            // تصفير عداد المحاولات حتى لا تتوقف الأتمتة بسبب طول الانتظار
+            automationStageAttempts[tab.id] = 0
+            automationRecoveryAttempts[tab.id] = 0
+
+            if (firstDetection) {
+                showAutomationMessage(
+                    "أنت مسجل في قائمة الانتظار. توقفت الأتمتة عن الضغط والتحديث، وتراقب الصفحة فقط."
+                )
+            }
+
+            // فحص الصفحة فقط، دون نقر أو تحديث أو رجوع
+            scheduleAutomation(tab, WAITING_LIST_INTERVAL)
+            return
+        }
+
+        // إذا سبق أن دخلنا وضع الانتظار ثم اختفت الرسالة
+        // نوقف الأتمتة ولا ننفذ أي خطوة تلقائية بعد ذلك.
+        if (automationWaitingList.contains(tab.id)) {
+
+            stopAutomation(
+                tab,
+                "انتهت رسالة الانتظار أو تغيرت الصفحة. الأتمتة متوقفة؛ راجع الصفحة يدوياً."
+            )
+
+            return
+        }
 
         if (status != "UNKNOWN_PAGE") {
             automationRecoveryAttempts[tab.id] = 0
@@ -2101,6 +2172,7 @@ class MainActivity : Activity() {
         automationStages.remove(tab.id)
         automationStageAttempts.remove(tab.id)
         automationRecoveryAttempts.remove(tab.id)
+        automationWaitingList.remove(tab.id)
 
         if (!message.isNullOrBlank()) {
             showAutomationMessage(message)
@@ -2121,6 +2193,7 @@ class MainActivity : Activity() {
             automationStages.remove(id)
             automationStageAttempts.remove(id)
             automationRecoveryAttempts.remove(id)
+            automationWaitingList.remove(id)
         }
 
         if (showMessage) {
