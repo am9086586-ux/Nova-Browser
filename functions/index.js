@@ -1,3 +1,4 @@
+
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
 const crypto = require("crypto");
@@ -6,18 +7,41 @@ admin.initializeApp();
 
 const db = admin.firestore();
 const REGION = "europe-west1";
+const ADMIN_EMAIL = "am9086586@gmail.com";
 
 const hashCode = (code) =>
   crypto.createHash("sha256").update(code).digest("hex");
 
+const serverTime = () =>
+  admin.firestore.FieldValue.serverTimestamp();
+
 function requireAdmin(request) {
-  if (!request.auth || request.auth.token.admin !== true) {
-    throw new HttpsError("permission-denied", "Admin only");
+  const user = request.auth;
+
+  if (
+    !user ||
+    String(user.token.email || "").toLowerCase() !== ADMIN_EMAIL ||
+    user.token.email_verified !== true
+  ) {
+    throw new HttpsError(
+      "permission-denied",
+      "هذا الحساب غير مصرح له بإدارة التطبيق."
+    );
+  }
+}
+
+function normalizeCode(value) {
+  return String(value || "").trim().toUpperCase();
+}
+
+function validateCode(code) {
+  if (!/^[A-F0-9]{24}$/.test(code)) {
+    throw new HttpsError("invalid-argument", "رمز الدخول غير صحيح.");
   }
 }
 
 // =====================================================
-// حالة التطبيق والصيانة
+// حالة التطبيق
 // =====================================================
 
 exports.getAppStatus = onCall(
@@ -29,31 +53,40 @@ exports.getAppStatus = onCall(
     return {
       maintenanceEnabled: data.maintenanceEnabled === true,
       maintenanceMessage:
-        data.maintenanceMessage || "التطبيق تحت الصيانة، حاول لاحقاً."
+        data.maintenanceMessage ||
+        "التطبيق تحت الصيانة، حاول لاحقاً."
     };
   }
 );
 
-// تشغيل أو إيقاف الصيانة — للأدمن فقط
+// =====================================================
+// تشغيل وإيقاف الصيانة
+// =====================================================
+
 exports.setMaintenanceMode = onCall(
   { region: REGION },
   async (request) => {
     requireAdmin(request);
 
     const enabled = request.data?.enabled;
-    const message = String(
-      request.data?.message || "التطبيق تحت الصيانة، حاول لاحقاً."
-    ).trim().slice(0, 300);
 
     if (typeof enabled !== "boolean") {
-      throw new HttpsError("invalid-argument", "Invalid maintenance status");
+      throw new HttpsError(
+        "invalid-argument",
+        "حالة الصيانة غير صحيحة."
+      );
     }
+
+    const message = String(
+      request.data?.message ||
+      "التطبيق تحت الصيانة، حاول لاحقاً."
+    ).trim().slice(0, 300);
 
     await db.collection("settings").doc("app").set(
       {
         maintenanceEnabled: enabled,
         maintenanceMessage: message,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: serverTime(),
         updatedBy: request.auth.uid
       },
       { merge: true }
@@ -64,14 +97,17 @@ exports.setMaintenanceMode = onCall(
 );
 
 // =====================================================
-// تفعيل الرمز وربطه بأول جهاز
+// تفعيل الرمز وربطه بجهاز واحد وتسجيل الدخول
 // =====================================================
 
 exports.activateCode = onCall(
   { region: REGION },
   async (request) => {
     if (!request.auth) {
-      throw new HttpsError("unauthenticated", "Login required");
+      throw new HttpsError(
+        "unauthenticated",
+        "يجب تسجيل الدخول أولاً."
+      );
     }
 
     if (
@@ -79,17 +115,12 @@ exports.activateCode = onCall(
     ) {
       throw new HttpsError(
         "permission-denied",
-        "Anonymous login required"
+        "يلزم تسجيل الدخول المجهول."
       );
     }
 
-    const code = String(request.data?.code || "")
-      .trim()
-      .toUpperCase();
-
-    if (!/^[A-F0-9]{24}$/.test(code)) {
-      throw new HttpsError("invalid-argument", "Invalid code");
-    }
+    const code = normalizeCode(request.data?.code);
+    validateCode(code);
 
     const deviceName = String(
       request.data?.deviceName || "جهاز غير معروف"
@@ -104,7 +135,6 @@ exports.activateCode = onCall(
       .doc("app");
 
     return db.runTransaction(async (tx) => {
-      // قراءة حالة الصيانة
       const settingsSnap = await tx.get(settingsRef);
       const settings = settingsSnap.exists
         ? settingsSnap.data()
@@ -118,11 +148,13 @@ exports.activateCode = onCall(
         );
       }
 
-      // قراءة الرمز
       const codeSnap = await tx.get(codeRef);
 
       if (!codeSnap.exists) {
-        throw new HttpsError("not-found", "Code not found");
+        throw new HttpsError(
+          "not-found",
+          "رمز الدخول غير موجود."
+        );
       }
 
       const data = codeSnap.data();
@@ -130,7 +162,7 @@ exports.activateCode = onCall(
       if (data.active !== true) {
         throw new HttpsError(
           "permission-denied",
-          "Code disabled"
+          "رمز الدخول معطّل."
         );
       }
 
@@ -141,58 +173,66 @@ exports.activateCode = onCall(
       ) {
         throw new HttpsError(
           "deadline-exceeded",
-          "Code expired"
+          "انتهت صلاحية رمز الدخول."
         );
       }
 
       const uid = request.auth.uid;
 
-      // منع استخدام الرمز من جهاز آخر
       if (data.uid && data.uid !== uid) {
         throw new HttpsError(
           "permission-denied",
-          "Code already used on another device"
+          "هذا الرمز مرتبط بجهاز آخر."
         );
       }
 
-      // ربط الرمز بأول جهاز يستخدمه
       if (!data.uid) {
         tx.update(codeRef, {
           uid: uid,
-          activatedAt:
-            admin.firestore.FieldValue.serverTimestamp()
+          activatedAt: serverTime()
         });
       }
 
-      // سجل مستقل لكل عملية دخول
       const loginRef = codeRef
         .collection("loginLogs")
         .doc();
 
+      const personName = data.personName || "ضيف NOVA";
+
       tx.set(loginRef, {
         uid: uid,
         deviceName: deviceName,
-        personName: data.personName || "ضيف NOVA",
-        loggedAt:
-          admin.firestore.FieldValue.serverTimestamp()
+        personName: personName,
+        loggedAt: serverTime()
       });
 
       return {
         success: true,
-        personName: data.personName || "ضيف NOVA"
+        personName: personName
       };
     });
   }
 );
 
 // =====================================================
-// إنشاء رمز جديد للأدمن
+// إنشاء رمز جديد
 // =====================================================
 
 exports.createAccessCode = onCall(
   { region: REGION },
   async (request) => {
     requireAdmin(request);
+
+    const personName = String(
+      request.data?.personName || ""
+    ).trim().slice(0, 100);
+
+    if (!personName) {
+      throw new HttpsError(
+        "invalid-argument",
+        "اكتب اسم صاحب الرمز."
+      );
+    }
 
     const code = crypto
       .randomBytes(12)
@@ -203,19 +243,115 @@ exports.createAccessCode = onCall(
       .collection("accessCodes")
       .doc(hashCode(code))
       .set({
+        code: code,
+        personName: personName,
         active: true,
         uid: null,
-        createdAt:
-          admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: serverTime(),
         expiresAt: null
       });
 
-    return { code };
+    return {
+      success: true,
+      code: code,
+      personName: personName
+    };
   }
 );
 
 // =====================================================
-// إيقاف أو إعادة تفعيل رمز
+// جلب جميع الرموز للأدمن
+// =====================================================
+
+exports.listAccessCodes = onCall(
+  { region: REGION },
+  async (request) => {
+    requireAdmin(request);
+
+    const snapshot = await db
+      .collection("accessCodes")
+      .get();
+
+    const codes = snapshot.docs.map((doc) => {
+      const data = doc.data();
+
+      return {
+        id: doc.id,
+        code: data.code || "",
+        personName: data.personName || "بدون اسم",
+        active: data.active === true,
+        uid: data.uid || null,
+        createdAt: data.createdAt
+          ? data.createdAt.toMillis()
+          : null,
+        activatedAt: data.activatedAt
+          ? data.activatedAt.toMillis()
+          : null,
+        expiresAt: data.expiresAt
+          ? data.expiresAt.toMillis()
+          : null
+      };
+    });
+
+    codes.sort(
+      (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+    );
+
+    return { codes };
+  }
+);
+
+// =====================================================
+// سجل الدخول المستقل لكل رمز
+// =====================================================
+
+exports.getCodeLoginLogs = onCall(
+  { region: REGION },
+  async (request) => {
+    requireAdmin(request);
+
+    const code = normalizeCode(request.data?.code);
+    validateCode(code);
+
+    const codeRef = db
+      .collection("accessCodes")
+      .doc(hashCode(code));
+
+    const codeSnap = await codeRef.get();
+
+    if (!codeSnap.exists) {
+      throw new HttpsError(
+        "not-found",
+        "رمز الدخول غير موجود."
+      );
+    }
+
+    const snapshot = await codeRef
+      .collection("loginLogs")
+      .orderBy("loggedAt", "desc")
+      .limit(500)
+      .get();
+
+    const logs = snapshot.docs.map((doc) => {
+      const data = doc.data();
+
+      return {
+        id: doc.id,
+        uid: data.uid || "",
+        personName: data.personName || "ضيف NOVA",
+        deviceName: data.deviceName || "جهاز غير معروف",
+        loggedAt: data.loggedAt
+          ? data.loggedAt.toMillis()
+          : null
+      };
+    });
+
+    return { logs };
+  }
+);
+
+// =====================================================
+// تفعيل أو تعطيل رمز
 // =====================================================
 
 exports.setCodeStatus = onCall(
@@ -223,17 +359,16 @@ exports.setCodeStatus = onCall(
   async (request) => {
     requireAdmin(request);
 
-    const code = String(request.data?.code || "")
-      .trim()
-      .toUpperCase();
-
+    const code = normalizeCode(request.data?.code);
     const active = request.data?.active;
 
-    if (
-      !/^[A-F0-9]{24}$/.test(code) ||
-      typeof active !== "boolean"
-    ) {
-      throw new HttpsError("invalid-argument", "Invalid input");
+    validateCode(code);
+
+    if (typeof active !== "boolean") {
+      throw new HttpsError(
+        "invalid-argument",
+        "حالة الرمز غير صحيحة."
+      );
     }
 
     const ref = db
@@ -243,14 +378,59 @@ exports.setCodeStatus = onCall(
     const snap = await ref.get();
 
     if (!snap.exists) {
-      throw new HttpsError("not-found", "Code not found");
+      throw new HttpsError(
+        "not-found",
+        "رمز الدخول غير موجود."
+      );
     }
 
     await ref.update({
       active: active,
-      updatedAt:
-        admin.firestore.FieldValue.serverTimestamp()
+      updatedAt: serverTime()
     });
+
+    return { success: true };
+  }
+);
+
+// =====================================================
+// حذف رمز وسجلات دخوله
+// =====================================================
+
+exports.deleteAccessCode = onCall(
+  { region: REGION },
+  async (request) => {
+    requireAdmin(request);
+
+    const code = normalizeCode(request.data?.code);
+    validateCode(code);
+
+    const codeRef = db
+      .collection("accessCodes")
+      .doc(hashCode(code));
+
+    const snap = await codeRef.get();
+
+    if (!snap.exists) {
+      throw new HttpsError(
+        "not-found",
+        "رمز الدخول غير موجود."
+      );
+    }
+
+    const logs = await codeRef
+      .collection("loginLogs")
+      .get();
+
+    const batch = db.batch();
+
+    logs.docs.forEach((doc) => {
+      batch.delete(doc.ref);
+    });
+
+    batch.delete(codeRef);
+
+    await batch.commit();
 
     return { success: true };
   }
