@@ -1,4 +1,3 @@
-
 package com.nova.browser
 
 import android.app.Activity
