@@ -184,7 +184,7 @@ class MainActivity : Activity() {
                     accessPrefs.getString("access_code", null)
 
                 if (!savedCode.isNullOrBlank()) {
-                    verifySavedGuestCode(savedCode)
+                    verifySavedGuestCode()
                 } else {
                     showEntryScreen()
                 }
@@ -458,7 +458,7 @@ private fun showEntryScreen() {
         "NOVA BROWSER",
         30f,
         Color.WHITE,
-        Typeface.BOLD
+        true
     ).apply {
         gravity = Gravity.CENTER
     }
@@ -702,7 +702,7 @@ private fun showSavedCodeRetryScreen() {
         "تعذر التحقق من رمز الدخول",
         20f,
         Color.WHITE,
-        Typeface.BOLD
+        true
     ).apply {
         gravity = Gravity.CENTER
     }
@@ -1864,3 +1864,4 @@ override fun onBackPressed() {
         }
     }
 }
+{
