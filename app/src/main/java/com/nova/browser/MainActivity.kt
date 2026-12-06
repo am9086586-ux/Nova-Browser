@@ -219,7 +219,6 @@ class MainActivity : Activity() {
                     forceUpdateUrl =
                         data["downloadUrl"] as? String ?: ""
 
-                    // الصيانة المؤكدة من الخادم
                     if (maintenanceEnabled) {
                         appStatusChecked = false
                         maintenanceMode = true
@@ -229,7 +228,6 @@ class MainActivity : Activity() {
 
                     maintenanceMode = false
 
-                    // التحديث الإجباري المؤكد من الخادم
                     if (
                         forceUpdateEnabled &&
                         getCurrentVersionCode() < minimumVersionCode
@@ -659,11 +657,15 @@ class MainActivity : Activity() {
 
     private fun verifyGuestCode(code: String) {
 
+        if (isFinishing || isDestroyed) return
+
         if (firebaseAuth.currentUser == null) {
 
             firebaseAuth.signInAnonymously()
                 .addOnSuccessListener {
-                    verifyGuestCode(code)
+                    if (!isFinishing && !isDestroyed) {
+                        verifyGuestCode(code)
+                    }
                 }
                 .addOnFailureListener { error ->
 
@@ -694,15 +696,18 @@ class MainActivity : Activity() {
 
         val data = hashMapOf<String, Any>(
             "code" to code,
-            "versionCode" to getCurrentVersionCode()
+            "deviceName" to "${Build.MANUFACTURER} ${Build.MODEL}"
         )
 
         functions
-            .getHttpsCallable("verifyGuestCode")
+            .getHttpsCallable("activateCode")
             .call(data)
             .addOnSuccessListener { result ->
 
-                if (isFinishing || isDestroyed) return@addOnSuccessListener
+                if (isFinishing || isDestroyed) {
+                    loading.dismiss()
+                    return@addOnSuccessListener
+                }
 
                 loading.dismiss()
 
@@ -740,13 +745,15 @@ class MainActivity : Activity() {
             }
             .addOnFailureListener { error ->
 
-                if (isFinishing || isDestroyed) return@addOnFailureListener
+                if (isFinishing || isDestroyed) {
+                    loading.dismiss()
+                    return@addOnFailureListener
+                }
 
                 loading.dismiss()
 
                 Log.e("NOVA_CODE", "Code verification failed", error)
 
-                // السماح بالدخول المحلي فقط عند فشل الاتصال المؤقت
                 if (
                     isTemporaryServerFailure(error) &&
                     canUseOfflineAccess() &&
@@ -1032,8 +1039,6 @@ class MainActivity : Activity() {
             )
         )
 
-        // TAB BAR
-
         tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1049,8 +1054,6 @@ class MainActivity : Activity() {
             )
         )
 
-        // BROWSER AREA
-
         browserArea = FrameLayout(this).apply {
             setBackgroundColor(Color.WHITE)
         }
@@ -1063,8 +1066,6 @@ class MainActivity : Activity() {
                 1f
             )
         )
-
-        // BOTTOM BAR
 
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1589,7 +1590,7 @@ class MainActivity : Activity() {
             .setNeutralButton("مسح السجل") { _, _ ->
                 AlertDialog.Builder(this)
                     .setTitle("مسح السجل")
-                    .setMessage("هل تريد حذف سجل التصفح بالكامل?")
+                    .setMessage("هل تريد حذف سجل التصفح بالكامل؟")
                     .setPositiveButton("مسح") { _, _ ->
                         historyPrefs.edit().remove("history").apply()
 
@@ -1752,7 +1753,7 @@ class MainActivity : Activity() {
 
             override fun run() {
 
-                if (!automationRunning) return
+                if (!automationRunning || isFinishing || isDestroyed) return
 
                 if (tabs.none { it.id == tabId }) {
                     automationJobs.remove(tabId)
@@ -1761,7 +1762,7 @@ class MainActivity : Activity() {
 
                 runAutomationStep(tabId)
 
-                if (automationRunning) {
+                if (automationRunning && !isFinishing && !isDestroyed) {
                     val interval = if (
                         automationWaitingList.contains(tabId)
                     ) {
@@ -1796,12 +1797,17 @@ class MainActivity : Activity() {
             normalized.contains("you are now on the waiting list")
     }
 
+    // =====================================================
+    // FIXED AUTOMATION STEP
+    // =====================================================
+
     private fun runAutomationStep(tabId: Int) {
+
+        // فحص حالة Activity بدلاً من WebView.isDestroyed
+        if (isFinishing || isDestroyed) return
 
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
         val webView = tab.webView
-
-        if (webView.isDestroyed) return
 
         webView.evaluateJavascript(
             """
@@ -1815,7 +1821,12 @@ class MainActivity : Activity() {
             """.trimIndent()
         ) { result ->
 
-            if (!automationRunning) return@evaluateJavascript
+            if (
+                !automationRunning ||
+                isFinishing ||
+                isDestroyed ||
+                tabs.none { it.id == tabId }
+            ) return@evaluateJavascript
 
             try {
 
@@ -1830,9 +1841,7 @@ class MainActivity : Activity() {
 
                 val pageContent = "$title $text".lowercase()
 
-                // حالة قائمة الانتظار:
-                // لا يتم النقر أو التحديث أو الرجوع.
-                // تتم مراقبة تغيّر النص فقط.
+                // مراقبة قائمة الانتظار فقط
                 if (isWaitingListMessage(pageContent)) {
 
                     val wasAlreadyWaiting =
@@ -1860,8 +1869,7 @@ class MainActivity : Activity() {
                     return@evaluateJavascript
                 }
 
-                // إذا اختفت رسالة قائمة الانتظار:
-                // نوقف المراقبة ونترك متابعة الموقع للمستخدم.
+                // إذا اختفت رسالة قائمة الانتظار نوقف المراقبة
                 if (automationWaitingList.contains(tabId)) {
 
                     automationWaitingList.remove(tabId)
@@ -1935,7 +1943,7 @@ class MainActivity : Activity() {
         automationJobs.clear()
         automationWaitingList.clear()
 
-        if (showMessage) {
+        if (showMessage && !isFinishing && !isDestroyed) {
             Toast.makeText(
                 this,
                 "تم إيقاف الأتمتة",
