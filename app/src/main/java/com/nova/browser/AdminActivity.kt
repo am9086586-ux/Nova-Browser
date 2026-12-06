@@ -20,31 +20,24 @@ import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.ListenerRegistration
-import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.functions.FirebaseFunctions
 
-import java.security.SecureRandom
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 class AdminActivity : Activity() {
 
     private lateinit var auth: FirebaseAuth
-    private val db = FirebaseFirestore.getInstance()
+    private lateinit var functions: FirebaseFunctions
 
     private lateinit var codesContainer: LinearLayout
     private lateinit var statsContainer: LinearLayout
-    private lateinit var devicesContainer: LinearLayout
+    private lateinit var maintenanceText: TextView
 
-    private var codesListener: ListenerRegistration? = null
-    private var devicesListener: ListenerRegistration? = null
-
-    private val random = SecureRandom()
-
-    private var deviceDocuments: List<DocumentSnapshot> = emptyList()
-    private var codeStatusMap: Map<String, Boolean> = emptyMap()
+    private var maintenanceEnabled = false
+    private var maintenanceMessage =
+        "التطبيق تحت الصيانة، حاول لاحقاً."
 
     private val backgroundColor = Color.rgb(9, 7, 18)
     private val cardColor = Color.rgb(24, 19, 39)
@@ -58,12 +51,14 @@ class AdminActivity : Activity() {
     companion object {
         private const val REQUEST_GOOGLE_SIGN_IN = 1001
         private const val ADMIN_EMAIL = "am9086586@gmail.com"
+        private const val REGION = "europe-west1"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         auth = FirebaseAuth.getInstance()
+        functions = FirebaseFunctions.getInstance(REGION)
 
         val user = auth.currentUser
 
@@ -145,15 +140,11 @@ class AdminActivity : Activity() {
         }
     }
 
+    // =================================================
     // LOGIN SCREEN
+    // =================================================
 
     private fun showLoginScreen() {
-        codesListener?.remove()
-        devicesListener?.remove()
-
-        codesListener = null
-        devicesListener = null
-
         val root = createRoot().apply {
             gravity = Gravity.CENTER
         }
@@ -201,15 +192,10 @@ class AdminActivity : Activity() {
             )
         )
 
-        val loginButton = makeButton(
-            "الدخول باستخدام Google",
-            purple
-        ) {
-            startGoogleLogin()
-        }
-
         card.addView(
-            loginButton,
+            makeButton("الدخول باستخدام Google", purple) {
+                startGoogleLogin()
+            },
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(52)
@@ -229,30 +215,33 @@ class AdminActivity : Activity() {
         )
 
         root.addView(
-            makeText(
-                "NOVA BROWSER • ADMIN PANEL",
-                11f,
-                mutedColor
-            )
+            makeText("NOVA BROWSER • ADMIN PANEL", 11f, mutedColor)
         )
 
         setContentView(root)
     }
 
+    // =================================================
     // GOOGLE LOGIN
+    // =================================================
+
+    private fun googleOptions(): GoogleSignInOptions {
+        return GoogleSignInOptions.Builder(
+            GoogleSignInOptions.DEFAULT_SIGN_IN
+        )
+            .requestEmail()
+            .requestIdToken(
+                getString(R.string.default_web_client_id)
+            )
+            .build()
+    }
 
     private fun startGoogleLogin() {
         try {
-            val options = GoogleSignInOptions.Builder(
-                GoogleSignInOptions.DEFAULT_SIGN_IN
+            val client = GoogleSignIn.getClient(
+                this,
+                googleOptions()
             )
-                .requestEmail()
-                .requestIdToken(
-                    getString(R.string.default_web_client_id)
-                )
-                .build()
-
-            val client = GoogleSignIn.getClient(this, options)
 
             client.signOut().addOnCompleteListener {
                 if (isFinishing || isDestroyed) return@addOnCompleteListener
@@ -262,7 +251,6 @@ class AdminActivity : Activity() {
                     REQUEST_GOOGLE_SIGN_IN
                 )
             }
-
         } catch (e: Exception) {
             showMessage("خطأ في Google: ${e.message}")
         }
@@ -279,9 +267,7 @@ class AdminActivity : Activity() {
         if (requestCode != REQUEST_GOOGLE_SIGN_IN) return
 
         if (data == null) {
-            showMessage(
-                "لم تصل بيانات Google. رمز النتيجة: $resultCode"
-            )
+            showMessage("لم تصل بيانات Google.")
             return
         }
 
@@ -290,13 +276,10 @@ class AdminActivity : Activity() {
                 GoogleSignIn.getSignedInAccountFromIntent(data)
 
             val account = task.getResult(ApiException::class.java)
-
             val idToken = account.idToken
 
             if (idToken.isNullOrBlank()) {
-                showMessage(
-                    "رمز Google فارغ. راجع إعدادات OAuth"
-                )
+                showMessage("رمز Google فارغ. راجع إعدادات OAuth.")
                 return
             }
 
@@ -327,7 +310,6 @@ class AdminActivity : Activity() {
                         showAdminScreen()
                     } else {
                         val email = user?.email ?: "غير معروف"
-
                         auth.signOut()
 
                         showMessage(
@@ -347,12 +329,11 @@ class AdminActivity : Activity() {
         }
     }
 
+    // =================================================
     // ADMIN SCREEN
+    // =================================================
 
     private fun showAdminScreen() {
-        codesListener?.remove()
-        devicesListener?.remove()
-
         val root = createRoot()
 
         val header = LinearLayout(this).apply {
@@ -422,20 +403,82 @@ class AdminActivity : Activity() {
             )
         )
 
-        val addButton = makeButton(
-            "+ إنشاء رمز دخول جديد",
-            purple
-        ) {
-            createAccessCode()
+        // حالة الصيانة
+
+        val maintenanceCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(cardColor, 17)
         }
 
+        maintenanceCard.addView(
+            makeText(
+                "وضع صيانة التطبيق",
+                17f,
+                Color.WHITE,
+                true,
+                Gravity.START
+            )
+        )
+
+        maintenanceText = makeText(
+            "جاري تحميل حالة الصيانة...",
+            13f,
+            orangeColor,
+            true,
+            Gravity.START
+        )
+
+        maintenanceCard.addView(maintenanceText)
+
+        maintenanceCard.addView(
+            makeButton("تغيير وضع الصيانة", Color.rgb(95, 65, 145)) {
+                showMaintenanceDialog()
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(45)
+            ).apply {
+                topMargin = dp(8)
+            }
+        )
+
         root.addView(
-            addButton,
+            maintenanceCard,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(12)
+            }
+        )
+
+        // إنشاء رمز
+
+        root.addView(
+            makeButton("+ إنشاء رمز دخول جديد", purple) {
+                createAccessCode()
+            },
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(53)
             ).apply {
                 topMargin = dp(12)
+                bottomMargin = dp(12)
+            }
+        )
+
+        // تحديث القائمة
+
+        root.addView(
+            makeButton("تحديث البيانات", Color.rgb(65, 65, 100)) {
+                loadAccessCodes()
+                loadAppStatus()
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(45)
+            ).apply {
                 bottomMargin = dp(12)
             }
         )
@@ -463,35 +506,6 @@ class AdminActivity : Activity() {
         }
 
         content.addView(codesContainer)
-
-        content.addView(
-            makeText(
-                "الأجهزة وآخر دخول",
-                20f,
-                lightPurple,
-                true,
-                Gravity.START
-            ).apply {
-                setPadding(0, dp(22), 0, dp(5))
-            }
-        )
-
-        content.addView(
-            makeText(
-                "يعرض هذا القسم الأجهزة التي سجلت دخولاً باستخدام رموز NOVA",
-                12f,
-                mutedColor,
-                false,
-                Gravity.START
-            )
-        )
-
-        devicesContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        content.addView(devicesContainer)
-
         scroll.addView(content)
 
         root.addView(
@@ -503,38 +517,19 @@ class AdminActivity : Activity() {
             )
         )
 
-        val logoutButton = makeButton(
-            "تسجيل الخروج",
-            Color.rgb(75, 35, 55)
-        ) {
-            codesListener?.remove()
-            devicesListener?.remove()
+        root.addView(
+            makeButton("تسجيل الخروج", Color.rgb(75, 35, 55)) {
+                auth.signOut()
 
-            codesListener = null
-            devicesListener = null
-
-            auth.signOut()
-
-            val options = GoogleSignInOptions.Builder(
-                GoogleSignInOptions.DEFAULT_SIGN_IN
-            )
-                .requestEmail()
-                .requestIdToken(
-                    getString(R.string.default_web_client_id)
-                )
-                .build()
-
-            GoogleSignIn.getClient(this, options)
-                .signOut()
-                .addOnCompleteListener {
+                GoogleSignIn.getClient(
+                    this,
+                    googleOptions()
+                ).signOut().addOnCompleteListener {
                     if (!isFinishing && !isDestroyed) {
                         showLoginScreen()
                     }
                 }
-        }
-
-        root.addView(
-            logoutButton,
+            },
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(48)
@@ -546,10 +541,40 @@ class AdminActivity : Activity() {
         setContentView(root)
 
         loadAccessCodes()
-        loadDevices()
+        loadAppStatus()
     }
 
+    // =================================================
+    // CALLABLE FUNCTION HELPER
+    // =================================================
+
+    private fun callFunction(
+        name: String,
+        data: Map<String, Any> = emptyMap(),
+        onSuccess: (Map<*, *>) -> Unit
+    ) {
+        functions
+            .getHttpsCallable(name)
+            .call(data)
+            .addOnSuccessListener { result ->
+                val response = result.data as? Map<*, *>
+
+                if (response == null) {
+                    showMessage("استجابة غير صحيحة من السيرفر.")
+                } else {
+                    onSuccess(response)
+                }
+            }
+            .addOnFailureListener { error ->
+                showMessage(
+                    "خطأ في $name: ${error.message}"
+                )
+            }
+    }
+
+    // =================================================
     // STATISTICS
+    // =================================================
 
     private fun addStatCard(
         title: String,
@@ -586,19 +611,9 @@ class AdminActivity : Activity() {
         addStatCard("معطّل", inactive.toString(), redColor)
     }
 
-    // GENERATE CODE
-
-    private fun generateAccessCode(): String {
-        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-
-        val value = (1..10).map {
-            chars[random.nextInt(chars.length)]
-        }.joinToString("")
-
-        return "NOVA-$value"
-    }
-
+    // =================================================
     // CREATE ACCESS CODE
+    // =================================================
 
     private fun createAccessCode() {
         val nameInput = EditText(this).apply {
@@ -631,123 +646,133 @@ class AdminActivity : Activity() {
                         return@setOnClickListener
                     }
 
-                    val code = generateAccessCode()
-
-                    val data = hashMapOf(
-                        "code" to code,
-                        "personName" to personName,
-                        "active" to true,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-
-                    val createButton =
+                    val button =
                         dialog.getButton(AlertDialog.BUTTON_POSITIVE)
 
-                    createButton.isEnabled = false
-                    createButton.text = "جاري الإنشاء..."
+                    button.isEnabled = false
+                    button.text = "جاري الإنشاء..."
 
-                    db.collection("access_codes")
-                        .document(code)
-                        .set(data)
-                        .addOnSuccessListener {
-                            dialog.dismiss()
-                            showMessage("تم إنشاء رمز $personName")
-                        }
-                        .addOnFailureListener { error ->
-                            createButton.isEnabled = true
-                            createButton.text = "إنشاء"
+                    callFunction(
+                        "createAccessCode",
+                        mapOf("personName" to personName)
+                    ) { response ->
 
-                            showMessage(
-                                "فشل إنشاء الرمز: ${error.message}"
-                            )
+                        val code = response["code"] as? String
+
+                        if (code.isNullOrBlank()) {
+                            button.isEnabled = true
+                            button.text = "إنشاء"
+                            showMessage("السيرفر لم يرجع رمزاً.")
+                            return@callFunction
                         }
+
+                        dialog.dismiss()
+                        showCreatedCode(code, personName)
+                        loadAccessCodes()
+                    }
+
+                    // لا نغلق النافذة إلا بعد نجاح العملية.
                 }
         }
 
         dialog.show()
     }
 
-    // LOAD ACCESS CODES
-
-    private fun loadAccessCodes() {
-        codesListener?.remove()
-
-        codesListener = db.collection("access_codes")
-            .addSnapshotListener { snapshot, error ->
-
-                if (error != null) {
-                    showMessage(
-                        "خطأ تحميل الرموز: ${error.message}"
-                    )
-                    return@addSnapshotListener
-                }
-
-                if (snapshot == null) return@addSnapshotListener
-
-                codesContainer.removeAllViews()
-
-                val total = snapshot.size()
-
-                val activeCount = snapshot.documents.count {
-                    it.getBoolean("active") == true
-                }
-
-                val inactiveCount = total - activeCount
-
-                updateStats(total, activeCount, inactiveCount)
-
-                codeStatusMap = snapshot.documents.associate {
-                    document ->
-                    document.id to (
-                        document.getBoolean("active") == true
-                    )
-                }
-
-                renderDeviceRows()
-
-                if (snapshot.isEmpty) {
-                    codesContainer.addView(
-                        makeText(
-                            "لا توجد رموز دخول حالياً",
-                            15f,
-                            mutedColor
-                        )
-                    )
-                    return@addSnapshotListener
-                }
-
-                val documents = snapshot.documents.sortedByDescending {
-                    it.getTimestamp("createdAt")?.seconds ?: 0L
-                }
-
-                for (document in documents) {
-                    val code = document.getString("code")
-                        ?: document.id
-
-                    val personName =
-                        document.getString("personName") ?: "بدون اسم"
-
-                    val active =
-                        document.getBoolean("active") == true
-
-                    addCodeRow(
-                        document.id,
-                        code,
-                        active,
-                        personName
-                    )
-                }
-            }
-    }
-
-    // ACCESS CODE CARD
-
-    private fun addCodeRow(
-        documentId: String,
+    private fun showCreatedCode(
         code: String,
-        active: Boolean,
         personName: String
     ) {
+        AlertDialog.Builder(this)
+            .setTitle("تم إنشاء الرمز")
+            .setMessage(
+                "الاسم: $personName\n\nرمز الدخول:\n$code\n\nاحتفظ بالرمز وأرسله لصاحبه."
+            )
+            .setPositiveButton("نسخ الرمز") { _, _ ->
+                copyCode(code)
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
+    // =================================================
+    // LOAD ACCESS CODES
+    // =================================================
+
+    private fun loadAccessCodes() {
+        if (!::codesContainer.isInitialized) return
+
+        codesContainer.removeAllViews()
+
+        codesContainer.addView(
+            makeText(
+                "جاري تحميل الرموز...",
+                14f,
+                mutedColor
+            )
+        )
+
+        callFunction("listAccessCodes") { response ->
+
+            if (!::codesContainer.isInitialized) return@callFunction
+
+            codesContainer.removeAllViews()
+
+            val codes = response["codes"] as? List<*>
+                ?: emptyList<Any>()
+
+            val documents = codes.mapNotNull {
+                it as? Map<*, *>
+            }
+
+            val total = documents.size
+
+            val activeCount = documents.count {
+                it["active"] == true
+            }
+
+            updateStats(
+                total,
+                activeCount,
+                total - activeCount
+            )
+
+            if (documents.isEmpty()) {
+                codesContainer.addView(
+                    makeText(
+                        "لا توجد رموز دخول حالياً",
+                        15f,
+                        mutedColor
+                    )
+                )
+                return@callFunction
+            }
+
+            for (document in documents) {
+                addCodeRow(document)
+            }
+        }
+    }
+
+    // =================================================
+    // ACCESS CODE CARD
+    // =================================================
+
+    private fun addCodeRow(document: Map<*, *>) {
+
+        val code = document["code"] as? String ?: ""
+        val personName =
+            document["personName"] as? String ?: "بدون اسم"
+
+        val active = document["active"] == true
+
+        val uid = document["uid"] as? String
+
+        val createdAt =
+            (document["createdAt"] as? Number)?.toLong()
+
+        val activatedAt =
+            (document["activatedAt"] as? Number)?.toLong()
+
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(13), dp(14), dp(13))
@@ -789,6 +814,44 @@ class AdminActivity : Activity() {
             )
         )
 
+        card.addView(
+            makeText(
+                if (uid.isNullOrBlank()) {
+                    "الجهاز: لم يتم ربطه بعد"
+                } else {
+                    "الجهاز: مرتبط بجهاز واحد"
+                },
+                12f,
+                mutedColor,
+                false,
+                Gravity.START
+            )
+        )
+
+        if (createdAt != null) {
+            card.addView(
+                makeText(
+                    "تاريخ الإنشاء: ${formatDate(createdAt)}",
+                    12f,
+                    mutedColor,
+                    false,
+                    Gravity.START
+                )
+            )
+        }
+
+        if (activatedAt != null) {
+            card.addView(
+                makeText(
+                    "تاريخ الربط: ${formatDate(activatedAt)}",
+                    12f,
+                    mutedColor,
+                    false,
+                    Gravity.START
+                )
+            )
+        }
+
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -798,15 +861,7 @@ class AdminActivity : Activity() {
             "نسخ",
             Color.rgb(75, 55, 130)
         ) {
-            val clipboard =
-                getSystemService(Context.CLIPBOARD_SERVICE)
-                    as ClipboardManager
-
-            clipboard.setPrimaryClip(
-                ClipData.newPlainText("NOVA Code", code)
-            )
-
-            showMessage("تم نسخ الرمز")
+            copyCode(code)
         }
 
         val toggleButton = makeButton(
@@ -814,46 +869,21 @@ class AdminActivity : Activity() {
             if (active) Color.rgb(135, 75, 55)
             else Color.rgb(35, 120, 85)
         ) {
-            db.collection("access_codes")
-                .document(documentId)
-                .update("active", !active)
-                .addOnSuccessListener {
-                    showMessage(
-                        if (active) "تم تعطيل الرمز"
-                        else "تم تفعيل الرمز"
-                    )
-                }
-                .addOnFailureListener { error ->
-                    showMessage(
-                        "تعذر تغيير حالة الرمز: ${error.message}"
-                    )
-                }
+            changeCodeStatus(code, !active)
+        }
+
+        val logsButton = makeButton(
+            "السجل",
+            Color.rgb(65, 80, 130)
+        ) {
+            loadCodeLogs(code, personName)
         }
 
         val deleteButton = makeButton(
             "حذف",
             Color.rgb(135, 40, 60)
         ) {
-            AlertDialog.Builder(this@AdminActivity)
-                .setTitle("حذف الرمز")
-                .setMessage(
-                    "هل تريد حذف رمز $personName نهائياً؟"
-                )
-                .setPositiveButton("حذف") { _, _ ->
-                    db.collection("access_codes")
-                        .document(documentId)
-                        .delete()
-                        .addOnSuccessListener {
-                            showMessage("تم حذف الرمز")
-                        }
-                        .addOnFailureListener { error ->
-                            showMessage(
-                                "تعذر حذف الرمز: ${error.message}"
-                            )
-                        }
-                }
-                .setNegativeButton("إلغاء", null)
-                .show()
+            confirmDeleteCode(code, personName)
         }
 
         val buttonParams = LinearLayout.LayoutParams(
@@ -866,6 +896,7 @@ class AdminActivity : Activity() {
 
         buttons.addView(copyButton, buttonParams)
         buttons.addView(toggleButton, buttonParams)
+        buttons.addView(logsButton, buttonParams)
         buttons.addView(deleteButton, buttonParams)
 
         card.addView(buttons)
@@ -881,163 +912,281 @@ class AdminActivity : Activity() {
         )
     }
 
-    // LOAD DEVICES
+    // =================================================
+    // CHANGE CODE STATUS
+    // =================================================
 
-    private fun loadDevices() {
-        devicesListener?.remove()
+    private fun changeCodeStatus(
+        code: String,
+        active: Boolean
+    ) {
+        callFunction(
+            "setCodeStatus",
+            mapOf(
+                "code" to code,
+                "active" to active
+            )
+        ) {
+            showMessage(
+                if (active) "تم تفعيل الرمز"
+                else "تم تعطيل الرمز"
+            )
 
-        devicesListener = db.collection("devices")
-            .addSnapshotListener { snapshot, error ->
-
-                if (error != null) {
-                    showMessage(
-                        "خطأ تحميل الأجهزة: ${error.message}"
-                    )
-                    return@addSnapshotListener
-                }
-
-                if (snapshot == null) return@addSnapshotListener
-
-                deviceDocuments = snapshot.documents
-
-                renderDeviceRows()
-            }
+            loadAccessCodes()
+        }
     }
 
-    // RENDER DEVICE LIST
+    // =================================================
+    // DELETE CODE
+    // =================================================
 
-    private fun renderDeviceRows() {
-
-        if (!::devicesContainer.isInitialized) return
-
-        devicesContainer.removeAllViews()
-
-        if (deviceDocuments.isEmpty()) {
-            devicesContainer.addView(
-                makeText(
-                    "لا توجد أجهزة مسجلة حتى الآن",
-                    14f,
-                    mutedColor,
-                    false,
-                    Gravity.START
-                )
+    private fun confirmDeleteCode(
+        code: String,
+        personName: String
+    ) {
+        AlertDialog.Builder(this)
+            .setTitle("حذف الرمز")
+            .setMessage(
+                "هل تريد حذف رمز $personName وسجل دخوله نهائياً؟"
             )
-            return
-        }
+            .setPositiveButton("حذف") { _, _ ->
 
-        val sortedDevices = deviceDocuments.sortedByDescending {
-            it.getTimestamp("lastLoginAt")?.seconds ?: 0L
-        }
+                callFunction(
+                    "deleteAccessCode",
+                    mapOf("code" to code)
+                ) {
+                    showMessage("تم حذف الرمز وسجل دخوله")
+                    loadAccessCodes()
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
 
-        for (document in sortedDevices) {
+    // =================================================
+    // LOGIN LOGS
+    // =================================================
 
-            val personName =
-                document.getString("personName") ?: "ضيف NOVA"
+    private fun loadCodeLogs(
+        code: String,
+        personName: String
+    ) {
+        showMessage("جاري تحميل سجل الدخول...")
 
-            val deviceName =
-                document.getString("deviceName") ?: "جهاز غير معروف"
+        callFunction(
+            "getCodeLoginLogs",
+            mapOf("code" to code)
+        ) { response ->
 
-            val code =
-                document.getString("code") ?: "غير معروف"
+            val logs = response["logs"] as? List<*>
+                ?: emptyList<Any>()
 
-            val timestamp =
-                document.getTimestamp("lastLoginAt")
+            val builder = StringBuilder()
 
-            val lastLogin = if (timestamp != null) {
-                SimpleDateFormat(
-                    "yyyy-MM-dd  HH:mm",
-                    Locale.getDefault()
-                ).format(timestamp.toDate())
+            builder.append("صاحب الرمز: ")
+                .append(personName)
+                .append("\n")
+                .append("عدد مرات الدخول: ")
+                .append(logs.size)
+                .append("\n\n")
+
+            if (logs.isEmpty()) {
+                builder.append("لا توجد عمليات دخول مسجلة.")
             } else {
-                "لم يسجل وقت الدخول بعد"
-            }
+                logs.forEachIndexed { index, item ->
 
-            val codeStatus = when {
-                !codeStatusMap.containsKey(code) ->
-                    "الرمز غير موجود"
+                    val log = item as? Map<*, *>
+                        ?: return@forEachIndexed
 
-                codeStatusMap[code] == true ->
-                    "الرمز نشط"
+                    val deviceName =
+                        log["deviceName"] as? String
+                            ?: "جهاز غير معروف"
 
-                else ->
-                    "الرمز معطّل"
-            }
+                    val name =
+                        log["personName"] as? String
+                            ?: personName
 
-            val statusColor = when (codeStatus) {
-                "الرمز نشط" -> greenColor
-                "الرمز معطّل" -> redColor
-                else -> orangeColor
-            }
+                    val uid =
+                        log["uid"] as? String
+                            ?: "غير معروف"
 
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), dp(13), dp(14), dp(13))
-                background = rounded(cardColor, 17, purple, 1)
-            }
+                    val time =
+                        (log["loggedAt"] as? Number)?.toLong()
 
-            card.addView(
-                makeText(
-                    "👤 $personName",
-                    17f,
-                    Color.WHITE,
-                    true,
-                    Gravity.START
-                )
-            )
+                    builder.append("الدخول رقم ")
+                        .append(index + 1)
+                        .append("\n")
 
-            card.addView(
-                makeText(
-                    "📱 $deviceName",
-                    14f,
-                    mutedColor,
-                    false,
-                    Gravity.START
-                )
-            )
+                    builder.append("الاسم: ")
+                        .append(name)
+                        .append("\n")
 
-            card.addView(
-                makeText(
-                    "🔑 $code",
-                    14f,
-                    lightPurple,
-                    true,
-                    Gravity.START
-                )
-            )
+                    builder.append("الجهاز: ")
+                        .append(deviceName)
+                        .append("\n")
 
-            card.addView(
-                makeText(
-                    "🕒 آخر دخول: $lastLogin",
-                    13f,
-                    Color.WHITE,
-                    false,
-                    Gravity.START
-                )
-            )
+                    builder.append("UID: ")
+                        .append(uid)
+                        .append("\n")
 
-            card.addView(
-                makeText(
-                    "● $codeStatus",
-                    13f,
-                    statusColor,
-                    true,
-                    Gravity.START
-                )
-            )
-
-            devicesContainer.addView(
-                card,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(12)
+                    builder.append("التاريخ: ")
+                        .append(
+                            if (time != null) formatDate(time)
+                            else "غير متوفر"
+                        )
+                        .append("\n\n")
                 }
-            )
+            }
+
+            val textView = TextView(this).apply {
+                text = builder.toString()
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+            }
+
+            val scroll = ScrollView(this).apply {
+                addView(textView)
+            }
+
+            AlertDialog.Builder(this)
+                .setTitle("سجل الدخول")
+                .setView(scroll)
+                .setPositiveButton("إغلاق", null)
+                .show()
         }
     }
 
+    // =================================================
+    // MAINTENANCE
+    // =================================================
+
+    private fun loadAppStatus() {
+        callFunction("getAppStatus") { response ->
+
+            maintenanceEnabled =
+                response["maintenanceEnabled"] == true
+
+            maintenanceMessage =
+                response["maintenanceMessage"] as? String
+                    ?: "التطبيق تحت الصيانة، حاول لاحقاً."
+
+            updateMaintenanceText()
+        }
+    }
+
+    private fun updateMaintenanceText() {
+        if (!::maintenanceText.isInitialized) return
+
+        maintenanceText.text =
+            if (maintenanceEnabled) {
+                "● الصيانة مفعّلة"
+            } else {
+                "● التطبيق يعمل بشكل طبيعي"
+            }
+
+        maintenanceText.setTextColor(
+            if (maintenanceEnabled) redColor
+            else greenColor
+        )
+    }
+
+    private fun showMaintenanceDialog() {
+        val messageInput = EditText(this).apply {
+            hint = "رسالة الصيانة"
+            setText(maintenanceMessage)
+            setTextColor(Color.WHITE)
+            setHintTextColor(mutedColor)
+            background = rounded(cardColor, 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(
+                if (maintenanceEnabled) {
+                    "إيقاف وضع الصيانة"
+                } else {
+                    "تشغيل وضع الصيانة"
+                }
+            )
+            .setMessage(
+                "الحالة الحالية: ${
+                    if (maintenanceEnabled) "مفعّلة" else "متوقفة"
+                }"
+            )
+            .setView(messageInput)
+            .setPositiveButton("حفظ", null)
+            .setNegativeButton("إلغاء", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener {
+
+                    val newMessage =
+                        messageInput.text.toString().trim()
+
+                    val newStatus = !maintenanceEnabled
+
+                    val button =
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+
+                    button.isEnabled = false
+                    button.text = "جاري الحفظ..."
+
+                    callFunction(
+                        "setMaintenanceMode",
+                        mapOf(
+                            "enabled" to newStatus,
+                            "message" to newMessage
+                        )
+                    ) {
+                        dialog.dismiss()
+                        showMessage(
+                            if (newStatus) {
+                                "تم تشغيل الصيانة"
+                            } else {
+                                "تم إيقاف الصيانة"
+                            }
+                        )
+                        loadAppStatus()
+                    }
+                }
+        }
+
+        dialog.show()
+    }
+
+    // =================================================
+    // CLIPBOARD
+    // =================================================
+
+    private fun copyCode(code: String) {
+        val clipboard =
+            getSystemService(Context.CLIPBOARD_SERVICE)
+                as ClipboardManager
+
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText("NOVA Code", code)
+        )
+
+        showMessage("تم نسخ الرمز")
+    }
+
+    // =================================================
+    // DATE FORMAT
+    // =================================================
+
+    private fun formatDate(milliseconds: Long): String {
+        return SimpleDateFormat(
+            "yyyy-MM-dd  HH:mm:ss",
+            Locale.getDefault()
+        ).format(Date(milliseconds))
+    }
+
+    // =================================================
     // MESSAGE
+    // =================================================
 
     private fun showMessage(message: String) {
         if (isFinishing || isDestroyed) return
@@ -1047,17 +1196,5 @@ class AdminActivity : Activity() {
             message,
             Toast.LENGTH_LONG
         ).show()
-    }
-
-    // CLEANUP
-
-    override fun onDestroy() {
-        codesListener?.remove()
-        devicesListener?.remove()
-
-        codesListener = null
-        devicesListener = null
-
-        super.onDestroy()
     }
 }
