@@ -11,6 +11,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_USER_HOME: ${{ github.workspace }}/.android
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,21 +29,22 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Restore Android Debug Keystore
+      - name: Create Android user folder
+        run: mkdir -p "$ANDROID_USER_HOME"
+
+      - name: Restore fixed debug keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: nova-browser-debug-keystore-v1
+          path: .android/debug.keystore
+          key: nova-browser-debug-keystore-v2
 
       - name: Build APK
-        run: gradle assembleDebug --stacktrace --info
+        run: gradle assembleDebug --stacktrace
 
       - name: Get SHA fingerprints
-        if: success()
         run: gradle signingReport
 
       - name: Upload APK
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-BROWSER-APK
