@@ -1,0 +1,71 @@
+{
+  "project_info": {
+    "project_number": "397698162021",
+    "project_id": "nova-browser-12abc",
+    "storage_bucket": "nova-browser-12abc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:397698162021:android:dea694a50575c5fb1e158c",
+        "android_client_info": {
+          "package_name": "com.nova.browser"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "397698162021-5l94mhkfcqodo9ict1c7cefbl3cuqcll.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.nova.browser",
+            "certificate_hash": "2e0015924e17021a3dad5b6fa7f09631748da275"
+          }
+        },
+        {
+          "client_id": "397698162021-ecnbhcuh29jco5n6kkhatbq2215gehsf.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.nova.browser",
+            "certificate_hash": "ce97b75b938f1b75816b5779c5e1ad6e8d898b75"
+          }
+        },
+        {
+          "client_id": "397698162021-ek8s1m83bv8jdg28cuhq3shvvogsq0so.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.nova.browser",
+            "certificate_hash": "6570cee0162b059313b85f09261170bd04c4f236"
+          }
+        },
+        {
+          "client_id": "397698162021-thn78e9974sjfq0uikqn7ht17rb8cm08.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.nova.browser",
+            "certificate_hash": "beeaf897baf77a1fe25b43ed0dc3d1d338c811ac"
+          }
+        },
+        {
+          "client_id": "397698162021-rgr11jv52fsj7nfv0oksi4oe07rh6vg9.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCHi6TzKSjeMATl9yQF36FbgC0N84wR7qU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "397698162021-rgr11jv52fsj7nfv0oksi4oe07rh6vg9.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
