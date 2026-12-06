@@ -36,12 +36,15 @@ function normalizeCode(value) {
 
 function validateCode(code) {
   if (!/^[A-F0-9]{24}$/.test(code)) {
-    throw new HttpsError("invalid-argument", "رمز الدخول غير صحيح.");
+    throw new HttpsError(
+      "invalid-argument",
+      "رمز الدخول غير صحيح."
+    );
   }
 }
 
 // =====================================================
-// حالة التطبيق
+// حالة التطبيق والصيانة والتحديث
 // =====================================================
 
 exports.getAppStatus = onCall(
@@ -52,9 +55,25 @@ exports.getAppStatus = onCall(
 
     return {
       maintenanceEnabled: data.maintenanceEnabled === true,
+
       maintenanceMessage:
         data.maintenanceMessage ||
-        "التطبيق تحت الصيانة، حاول لاحقاً."
+        "التطبيق تحت الصيانة، حاول لاحقاً.",
+
+      forceUpdateEnabled: data.forceUpdateEnabled === true,
+
+      latestVersionCode:
+        data.latestVersionCode || 1,
+
+      latestVersionName:
+        data.latestVersionName || "1.0.0",
+
+      downloadUrl:
+        data.downloadUrl || "",
+
+      updateMessage:
+        data.updateMessage ||
+        "يتوفر تحديث جديد للتطبيق."
     };
   }
 );
@@ -88,6 +107,82 @@ exports.setMaintenanceMode = onCall(
         maintenanceMessage: message,
         updatedAt: serverTime(),
         updatedBy: request.auth.uid
+      },
+      { merge: true }
+    );
+
+    return { success: true };
+  }
+);
+
+// =====================================================
+// التحديث الإجباري
+// =====================================================
+
+exports.setForceUpdate = onCall(
+  { region: REGION },
+  async (request) => {
+    requireAdmin(request);
+
+    const enabled = request.data?.enabled;
+    const versionCode = Number(request.data?.versionCode);
+
+    const versionName = String(
+      request.data?.versionName || ""
+    ).trim();
+
+    const downloadUrl = String(
+      request.data?.downloadUrl || ""
+    ).trim();
+
+    const message = String(
+      request.data?.message ||
+      "يرجى تحديث التطبيق للمتابعة."
+    ).trim().slice(0, 300);
+
+    if (typeof enabled !== "boolean") {
+      throw new HttpsError(
+        "invalid-argument",
+        "حالة التحديث غير صحيحة."
+      );
+    }
+
+    if (
+      !Number.isSafeInteger(versionCode) ||
+      versionCode < 1
+    ) {
+      throw new HttpsError(
+        "invalid-argument",
+        "رقم الإصدار غير صحيح."
+      );
+    }
+
+    if (!versionName || versionName.length > 30) {
+      throw new HttpsError(
+        "invalid-argument",
+        "اسم الإصدار غير صحيح."
+      );
+    }
+
+    if (
+      !/^https:\/\/\S+$/i.test(downloadUrl) ||
+      downloadUrl.length > 2048
+    ) {
+      throw new HttpsError(
+        "invalid-argument",
+        "رابط التحديث يجب أن يكون HTTPS صحيحاً."
+      );
+    }
+
+    await db.collection("settings").doc("app").set(
+      {
+        forceUpdateEnabled: enabled,
+        latestVersionCode: versionCode,
+        latestVersionName: versionName,
+        downloadUrl: downloadUrl,
+        updateMessage: message,
+        updateUpdatedAt: serverTime(),
+        updateUpdatedBy: request.auth.uid
       },
       { merge: true }
     );
@@ -281,12 +376,15 @@ exports.listAccessCodes = onCall(
         personName: data.personName || "بدون اسم",
         active: data.active === true,
         uid: data.uid || null,
+
         createdAt: data.createdAt
           ? data.createdAt.toMillis()
           : null,
+
         activatedAt: data.activatedAt
           ? data.activatedAt.toMillis()
           : null,
+
         expiresAt: data.expiresAt
           ? data.expiresAt.toMillis()
           : null
@@ -340,6 +438,7 @@ exports.getCodeLoginLogs = onCall(
         uid: data.uid || "",
         personName: data.personName || "ضيف NOVA",
         deviceName: data.deviceName || "جهاز غير معروف",
+
         loggedAt: data.loggedAt
           ? data.loggedAt.toMillis()
           : null
