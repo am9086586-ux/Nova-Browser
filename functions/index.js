@@ -6,8 +6,10 @@ const crypto = require("crypto");
 admin.initializeApp();
 
 const db = admin.firestore();
+
 const REGION = "europe-west1";
 const ADMIN_EMAIL = "am9086586@gmail.com";
+const LOGIN_LOG_INTERVAL = 30 * 60 * 1000;
 
 const hashCode = (code) =>
   crypto.createHash("sha256").update(code).digest("hex");
@@ -41,6 +43,22 @@ function validateCode(code) {
       "رمز الدخول غير صحيح."
     );
   }
+}
+
+// يقبل معرّف الرمز الجديد أو الرمز القديم للتوافق
+function getCodeRef(request) {
+  const codeId = String(request.data?.codeId || "").trim();
+
+  if (/^[a-f0-9]{64}$/i.test(codeId)) {
+    return db.collection("accessCodes").doc(codeId.toLowerCase());
+  }
+
+  const code = normalizeCode(request.data?.code);
+  validateCode(code);
+
+  return db
+    .collection("accessCodes")
+    .doc(hashCode(code));
 }
 
 // =====================================================
@@ -231,6 +249,7 @@ exports.activateCode = onCall(
 
     return db.runTransaction(async (tx) => {
       const settingsSnap = await tx.get(settingsRef);
+
       const settings = settingsSnap.exists
         ? settingsSnap.data()
         : {};
@@ -281,29 +300,49 @@ exports.activateCode = onCall(
         );
       }
 
-      if (!data.uid) {
-        tx.update(codeRef, {
-          uid: uid,
-          activatedAt: serverTime()
-        });
-      }
-
-      const loginRef = codeRef
-        .collection("loginLogs")
-        .doc();
-
       const personName = data.personName || "ضيف NOVA";
 
-      tx.set(loginRef, {
-        uid: uid,
-        deviceName: deviceName,
-        personName: personName,
-        loggedAt: serverTime()
-      });
+      const updateData = {};
+
+      if (!data.uid) {
+        updateData.uid = uid;
+        updateData.activatedAt = serverTime();
+      }
+
+      const lastLoginMillis =
+        data.lastLoginAt &&
+        typeof data.lastLoginAt.toMillis === "function"
+          ? data.lastLoginAt.toMillis()
+          : 0;
+
+      const shouldLog =
+        !lastLoginMillis ||
+        Date.now() - lastLoginMillis >= LOGIN_LOG_INTERVAL;
+
+      if (shouldLog) {
+        const loginRef = codeRef
+          .collection("loginLogs")
+          .doc();
+
+        tx.set(loginRef, {
+          uid: uid,
+          deviceName: deviceName,
+          personName: personName,
+          loggedAt: serverTime()
+        });
+
+        updateData.lastLoginAt = serverTime();
+        updateData.lastDeviceName = deviceName;
+      }
+
+      if (Object.keys(updateData).length > 0) {
+        tx.update(codeRef, updateData);
+      }
 
       return {
         success: true,
-        personName: personName
+        personName: personName,
+        loginLogged: shouldLog
       };
     });
   }
@@ -334,11 +373,12 @@ exports.createAccessCode = onCall(
       .toString("hex")
       .toUpperCase();
 
+    const codeId = hashCode(code);
+
     await db
       .collection("accessCodes")
-      .doc(hashCode(code))
+      .doc(codeId)
       .set({
-        code: code,
         personName: personName,
         active: true,
         uid: null,
@@ -346,9 +386,11 @@ exports.createAccessCode = onCall(
         expiresAt: null
       });
 
+    // الرمز يظهر للمسؤول مرة واحدة فقط
     return {
       success: true,
       code: code,
+      codeId: codeId,
       personName: personName
     };
   }
@@ -372,7 +414,10 @@ exports.listAccessCodes = onCall(
 
       return {
         id: doc.id,
+
+        // للتوافق المؤقت مع الرموز القديمة فقط
         code: data.code || "",
+
         personName: data.personName || "بدون اسم",
         active: data.active === true,
         uid: data.uid || null,
@@ -408,13 +453,7 @@ exports.getCodeLoginLogs = onCall(
   async (request) => {
     requireAdmin(request);
 
-    const code = normalizeCode(request.data?.code);
-    validateCode(code);
-
-    const codeRef = db
-      .collection("accessCodes")
-      .doc(hashCode(code));
-
+    const codeRef = getCodeRef(request);
     const codeSnap = await codeRef.get();
 
     if (!codeSnap.exists) {
@@ -458,10 +497,7 @@ exports.setCodeStatus = onCall(
   async (request) => {
     requireAdmin(request);
 
-    const code = normalizeCode(request.data?.code);
     const active = request.data?.active;
-
-    validateCode(code);
 
     if (typeof active !== "boolean") {
       throw new HttpsError(
@@ -470,10 +506,7 @@ exports.setCodeStatus = onCall(
       );
     }
 
-    const ref = db
-      .collection("accessCodes")
-      .doc(hashCode(code));
-
+    const ref = getCodeRef(request);
     const snap = await ref.get();
 
     if (!snap.exists) {
@@ -501,13 +534,7 @@ exports.deleteAccessCode = onCall(
   async (request) => {
     requireAdmin(request);
 
-    const code = normalizeCode(request.data?.code);
-    validateCode(code);
-
-    const codeRef = db
-      .collection("accessCodes")
-      .doc(hashCode(code));
-
+    const codeRef = getCodeRef(request);
     const snap = await codeRef.get();
 
     if (!snap.exists) {
@@ -521,15 +548,18 @@ exports.deleteAccessCode = onCall(
       .collection("loginLogs")
       .get();
 
-    const batch = db.batch();
+    // تقسيم الحذف إلى دفعات لتجنب حد 500 عملية
+    for (let i = 0; i < logs.docs.length; i += 450) {
+      const batch = db.batch();
 
-    logs.docs.forEach((doc) => {
-      batch.delete(doc.ref);
-    });
+      logs.docs.slice(i, i + 450).forEach((doc) => {
+        batch.delete(doc.ref);
+      });
 
-    batch.delete(codeRef);
+      await batch.commit();
+    }
 
-    await batch.commit();
+    await codeRef.delete();
 
     return { success: true };
   }
