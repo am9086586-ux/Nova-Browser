@@ -551,24 +551,34 @@ class AdminActivity : Activity() {
     private fun callFunction(
         name: String,
         data: Map<String, Any> = emptyMap(),
+        onFailure: (() -> Unit)? = null,
         onSuccess: (Map<*, *>) -> Unit
     ) {
         functions
             .getHttpsCallable(name)
             .call(data)
             .addOnSuccessListener { result ->
+
+                if (isFinishing || isDestroyed) return@addOnSuccessListener
+
                 val response = result.data as? Map<*, *>
 
                 if (response == null) {
                     showMessage("استجابة غير صحيحة من السيرفر.")
+                    onFailure?.invoke()
                 } else {
                     onSuccess(response)
                 }
             }
             .addOnFailureListener { error ->
+
+                if (isFinishing || isDestroyed) return@addOnFailureListener
+
                 showMessage(
                     "خطأ في $name: ${error.message}"
                 )
+
+                onFailure?.invoke()
             }
     }
 
@@ -635,44 +645,47 @@ class AdminActivity : Activity() {
             .create()
 
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener {
+            val button =
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
 
-                    val personName =
-                        nameInput.text.toString().trim()
+            button.setOnClickListener {
 
-                    if (personName.isBlank()) {
-                        showMessage("اكتب اسم الشخص أولاً")
-                        return@setOnClickListener
-                    }
+                val personName =
+                    nameInput.text.toString().trim()
 
-                    val button =
-                        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                if (personName.isBlank()) {
+                    showMessage("اكتب اسم الشخص أولاً")
+                    return@setOnClickListener
+                }
 
-                    button.isEnabled = false
-                    button.text = "جاري الإنشاء..."
+                button.isEnabled = false
+                button.text = "جاري الإنشاء..."
 
-                    callFunction(
-                        "createAccessCode",
-                        mapOf("personName" to personName)
-                    ) { response ->
-
-                        val code = response["code"] as? String
-
-                        if (code.isNullOrBlank()) {
+                callFunction(
+                    "createAccessCode",
+                    mapOf("personName" to personName),
+                    onFailure = {
+                        if (dialog.isShowing) {
                             button.isEnabled = true
                             button.text = "إنشاء"
-                            showMessage("السيرفر لم يرجع رمزاً.")
-                            return@callFunction
                         }
+                    }
+                ) { response ->
 
-                        dialog.dismiss()
-                        showCreatedCode(code, personName)
-                        loadAccessCodes()
+                    val code = response["code"] as? String
+
+                    if (code.isNullOrBlank()) {
+                        button.isEnabled = true
+                        button.text = "إنشاء"
+                        showMessage("السيرفر لم يرجع رمزاً.")
+                        return@callFunction
                     }
 
-                    // لا نغلق النافذة إلا بعد نجاح العملية.
+                    dialog.dismiss()
+                    showCreatedCode(code, personName)
+                    loadAccessCodes()
                 }
+            }
         }
 
         dialog.show()
@@ -685,7 +698,10 @@ class AdminActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("تم إنشاء الرمز")
             .setMessage(
-                "الاسم: $personName\n\nرمز الدخول:\n$code\n\nاحتفظ بالرمز وأرسله لصاحبه."
+                "الاسم: $personName\n\n" +
+                    "رمز الدخول:\n$code\n\n" +
+                    "احتفظ بالرمز وأرسله لصاحبه.\n" +
+                    "لن تتمكن من استرجاعه من القائمة لاحقاً."
             )
             .setPositiveButton("نسخ الرمز") { _, _ ->
                 copyCode(code)
@@ -760,11 +776,12 @@ class AdminActivity : Activity() {
     private fun addCodeRow(document: Map<*, *>) {
 
         val code = document["code"] as? String ?: ""
+        val codeId = document["id"] as? String ?: ""
+
         val personName =
             document["personName"] as? String ?: "بدون اسم"
 
         val active = document["active"] == true
-
         val uid = document["uid"] as? String
 
         val createdAt =
@@ -796,8 +813,12 @@ class AdminActivity : Activity() {
 
         card.addView(
             makeText(
-                code,
-                15f,
+                if (code.isNotBlank()) {
+                    code
+                } else {
+                    "الرمز مخفي للحماية — تم عرضه عند الإنشاء"
+                },
+                13f,
                 lightPurple,
                 true,
                 Gravity.START
@@ -861,7 +882,17 @@ class AdminActivity : Activity() {
             "نسخ",
             Color.rgb(75, 55, 130)
         ) {
-            copyCode(code)
+            if (code.isNotBlank()) {
+                copyCode(code)
+            } else {
+                showMessage(
+                    "هذا الرمز لا يمكن استرجاعه. استخدم الرمز الذي تم نسخه عند إنشائه."
+                )
+            }
+        }
+
+        if (code.isBlank()) {
+            copyButton.alpha = 0.55f
         }
 
         val toggleButton = makeButton(
@@ -869,21 +900,21 @@ class AdminActivity : Activity() {
             if (active) Color.rgb(135, 75, 55)
             else Color.rgb(35, 120, 85)
         ) {
-            changeCodeStatus(code, !active)
+            changeCodeStatus(codeId, code, !active)
         }
 
         val logsButton = makeButton(
             "السجل",
             Color.rgb(65, 80, 130)
         ) {
-            loadCodeLogs(code, personName)
+            loadCodeLogs(codeId, code, personName)
         }
 
         val deleteButton = makeButton(
             "حذف",
             Color.rgb(135, 40, 60)
         ) {
-            confirmDeleteCode(code, personName)
+            confirmDeleteCode(codeId, code, personName)
         }
 
         val buttonParams = LinearLayout.LayoutParams(
@@ -913,19 +944,35 @@ class AdminActivity : Activity() {
     }
 
     // =================================================
+    // CODE FUNCTION ARGUMENT
+    // =================================================
+
+    private fun codeArguments(
+        codeId: String,
+        code: String
+    ): Map<String, Any> {
+        return if (codeId.matches(Regex("^[a-fA-F0-9]{64}$"))) {
+            mapOf("codeId" to codeId)
+        } else {
+            mapOf("code" to code)
+        }
+    }
+
+    // =================================================
     // CHANGE CODE STATUS
     // =================================================
 
     private fun changeCodeStatus(
+        codeId: String,
         code: String,
         active: Boolean
     ) {
+        val data = HashMap(codeArguments(codeId, code))
+        data["active"] = active
+
         callFunction(
             "setCodeStatus",
-            mapOf(
-                "code" to code,
-                "active" to active
-            )
+            data
         ) {
             showMessage(
                 if (active) "تم تفعيل الرمز"
@@ -941,6 +988,7 @@ class AdminActivity : Activity() {
     // =================================================
 
     private fun confirmDeleteCode(
+        codeId: String,
         code: String,
         personName: String
     ) {
@@ -953,7 +1001,7 @@ class AdminActivity : Activity() {
 
                 callFunction(
                     "deleteAccessCode",
-                    mapOf("code" to code)
+                    codeArguments(codeId, code)
                 ) {
                     showMessage("تم حذف الرمز وسجل دخوله")
                     loadAccessCodes()
@@ -968,6 +1016,7 @@ class AdminActivity : Activity() {
     // =================================================
 
     private fun loadCodeLogs(
+        codeId: String,
         code: String,
         personName: String
     ) {
@@ -975,7 +1024,7 @@ class AdminActivity : Activity() {
 
         callFunction(
             "getCodeLoginLogs",
-            mapOf("code" to code)
+            codeArguments(codeId, code)
         ) { response ->
 
             val logs = response["logs"] as? List<*>
@@ -1120,38 +1169,45 @@ class AdminActivity : Activity() {
             .create()
 
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener {
+            val button =
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
 
-                    val newMessage =
-                        messageInput.text.toString().trim()
+            button.setOnClickListener {
 
-                    val newStatus = !maintenanceEnabled
+                val newMessage =
+                    messageInput.text.toString().trim()
 
-                    val button =
-                        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                val newStatus = !maintenanceEnabled
 
-                    button.isEnabled = false
-                    button.text = "جاري الحفظ..."
+                button.isEnabled = false
+                button.text = "جاري الحفظ..."
 
-                    callFunction(
-                        "setMaintenanceMode",
-                        mapOf(
-                            "enabled" to newStatus,
-                            "message" to newMessage
-                        )
-                    ) {
-                        dialog.dismiss()
-                        showMessage(
-                            if (newStatus) {
-                                "تم تشغيل الصيانة"
-                            } else {
-                                "تم إيقاف الصيانة"
-                            }
-                        )
-                        loadAppStatus()
+                callFunction(
+                    "setMaintenanceMode",
+                    mapOf(
+                        "enabled" to newStatus,
+                        "message" to newMessage
+                    ),
+                    onFailure = {
+                        if (dialog.isShowing) {
+                            button.isEnabled = true
+                            button.text = "حفظ"
+                        }
                     }
+                ) {
+                    dialog.dismiss()
+
+                    showMessage(
+                        if (newStatus) {
+                            "تم تشغيل الصيانة"
+                        } else {
+                            "تم إيقاف الصيانة"
+                        }
+                    )
+
+                    loadAppStatus()
                 }
+            }
         }
 
         dialog.show()
@@ -1162,6 +1218,11 @@ class AdminActivity : Activity() {
     // =================================================
 
     private fun copyCode(code: String) {
+        if (code.isBlank()) {
+            showMessage("لا يوجد رمز قابل للنسخ.")
+            return
+        }
+
         val clipboard =
             getSystemService(Context.CLIPBOARD_SERVICE)
                 as ClipboardManager
